@@ -1,0 +1,83 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"pep-po-tool/internal/config"
+	"pep-po-tool/internal/db"
+	httptransport "pep-po-tool/internal/transport/http"
+	"pep-po-tool/internal/transport/http/handler"
+)
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+	}))
+
+	cfg, err := config.Load()
+	if err != nil {
+		logger.Error("config_load_failed", "error", err.Error())
+		os.Exit(1)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	var pool *pgxpool.Pool
+	if cfg.DatabaseURL != "" {
+		pool, err = db.NewPool(ctx, cfg.DatabaseURL)
+		if err != nil {
+			logger.Error("db_pool_init_failed", "error", err.Error())
+		} else {
+			defer pool.Close()
+			if cfg.AutoMigrate {
+				if migErr := db.RunMigrations(cfg.DatabaseURL); migErr != nil {
+					logger.Error("auto_migrate_failed", "error", migErr.Error())
+				} else {
+					logger.Info("migrations_applied")
+				}
+			}
+		}
+	} else {
+		logger.Warn("database_url_missing", "message", "DATABASE_URL is not set; /health will report 503")
+	}
+
+	healthHandler := handler.NewHealthHandler(pool, logger)
+	router := httptransport.NewRouter(logger, healthHandler)
+
+	srv := &http.Server{
+		Addr:              ":" + cfg.Port,
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	go func() {
+		logger.Info("server_starting", "port", cfg.Port, "env", cfg.AppEnv)
+		if serveErr := srv.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			logger.Error("server_listen_failed", "error", serveErr.Error())
+			os.Exit(1)
+		}
+	}()
+
+	<-ctx.Done()
+	logger.Info("server_shutting_down")
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("server_shutdown_failed", "error", err.Error())
+	}
+	logger.Info("server_stopped")
+}

@@ -1,0 +1,9 @@
+.git
+.env
+.env.*
+!.env.example
+bin/
+ai-session/
+*.pdf
+!testdata/*.pdf
+README.md
