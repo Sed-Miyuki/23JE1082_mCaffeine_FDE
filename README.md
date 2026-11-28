@@ -3,47 +3,66 @@
 - **Full Name**: Vian
 - **Admission Number**: `23JE1082`
 - **GitHub Repository**: `23JE1082_mCaffeine_FDE`
-- **Live URL**: https://two3je1082-mcaffeine-fde.onrender.com *(Docker on Render + Neon PostgreSQL + Neon Object Storage)*
+- **Live URL**: https://two3je1082-mcaffeine-fde.onrender.com
 
 ---
 
-## 1. Test Logins & Roles
+## 1. Tech Stack
+
+| Layer | Technology | Purpose |
+| :--- | :--- | :--- |
+| **Backend** | **Go 1.23**, `chi/v5`, `log/slog` | Layered modular monolith with structured JSON logging |
+| **Auth & Security** | `golang.org/x/crypto/bcrypt`, HS256 JWT, DB Refresh Tokens | Password hashing, stateless access tokens (`HttpOnly` cookies / `Bearer`), and rotating refresh sessions |
+| **Database** | **Neon PostgreSQL**, `jackc/pgx/v5`, `golang-migrate/v4` | ACID storage, connection pooling (`pgxpool`), and versioned SQL migrations |
+| **Object Storage** | **Neon Object Storage** (AWS SigV4 S3 API) + Supabase fallback | Private `uploads` bucket for original PDFs with 5-minute presigned download URLs |
+| **PDF Engine** | **Poppler (`pdftotext -layout`)** via `stdin`/`stdout` | Deterministic, zero-temp-file layout extraction and garble/scan detection |
+| **Frontend** | **HTML5, Vanilla JS, Tailwind CSS** (via `//go:embed`) | Single-binary embedded UI with Light/Dark mode, KPI cards, editable review form, and PDF preview |
+| **Infrastructure** | **Multi-stage Docker** (`golang:1.23-bookworm` → `debian:bookworm-slim`) on **Render** | Minimal non-root runtime image with `poppler-utils` and automated DB/storage wiring |
+
+---
+
+## 2. Test Logins & Roles
 
 Seeded idempotently via `go run ./cmd/seed`:
 
 | Username | Email | Password | Role | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
 | `creator1` | `creator1@pepbrands.local` | `Creator1@123` | Creator | Uploads/creates, edits, and submits POs |
-| `creator2` | `creator2@pepbrands.local` | `Creator2@123` | Creator | Verifies cross-creator isolation (`404`) |
+| `creator2` | `creator2@pepbrands.local` | `Creator2@123` | Creator | Verifies cross-creator isolation |
 | `approver1` | `approver1@pepbrands.local` | `Approver1@123` | Approver | Reviews `SUBMITTED` queue and approves/rejects |
-| `lead1` | `lead1@pepbrands.local` | `Lead1@123` | Creator + Approver | Verifies separation of duties (`403` on self-approval) |
+| `lead1` | `lead1@pepbrands.local` | `Lead1@123` | Creator + Approver | Verifies separation of duties (cannot self-approve/reject) |
 
-*(Self-signup is intentionally omitted: financial approval accounts must be provisioned internally, not open to public registration.)*
+*(Public self-signup is intentionally omitted: financial approval accounts must be provisioned internally.)*
 
 ---
 
-## 2. Implemented Scope (Core A + Core B + Part 1 L1 & L2)
+## 3. Implemented Scope
 
-- **Core A (Compulsory)**: `bcrypt` credential login, 15-minute HS256 Access JWT (`pep_access` `HttpOnly` cookie / `Bearer`), 7-day DB-backed rotating & revocable Refresh Tokens (`pep_refresh`), server-side RBAC middlewares + ownership/self-approval guards, atomic status machine (`DRAFT → SUBMITTED → APPROVED | REJECTED → SUBMITTED`), and append-only `po_action_history`.
-- **Core B (Compulsory)**: Dockerized Go monolith on Render, hosted Neon PostgreSQL (`DATABASE_URL` pooled for runtime, `DATABASE_URL_UNPOOLED` direct for migrations), versioned SQL migrations (`migrations/`), DB-enforced unique `po_number`, private Neon Object Storage bucket (`uploads`) with 5-minute presigned URLs, `/health` DB readiness check (`200` / `503`), timestamped `log/slog` JSON logs (no stack traces exposed), and `.env.example`.
-- **Part 1 — L1 & L2 Working**:
-  - **L1**: Digital PDF upload (≤ 5 MB) → layout-preserving extraction (`pdftotext -layout`) → header (`po_number`, `po_date`, `vendor_name`), `document_total`, arithmetic & duplicate checks, editable review form, `extraction_method` saved & shown.
-  - **L2**: Line-item table extraction (`sku`, `description`, `quantity`, `unit_price`, `line_total`) including wrapped multi-line descriptions (`MC-027`).
+- **Authentication & Workflow Governance**:
+  - `bcrypt` credential login issuing 15-minute HS256 Access JWTs (`pep_access`) and 7-day DB-backed rotating & revocable Refresh Tokens (`pep_refresh`).
+  - Role-based access control (`RequireCreator`, `RequireApprover`), creator isolation across POs, separation-of-duties guard blocking self-approval/rejection, mandatory rejection reasons, and append-only audit logs (`po_action_history`).
+  - Atomic state machine (`DRAFT → SUBMITTED → APPROVED | REJECTED → SUBMITTED`) enforced in PostgreSQL transactions.
+- **Cloud Hosting & Persistence**:
+  - Dockerized Go service hosted on Render backed by Neon PostgreSQL (`DATABASE_URL` pooled for runtime traffic, `DATABASE_URL_UNPOOLED` direct for migrations) and a private Neon Object Storage bucket (`uploads`).
+  - `/health` endpoint verifying active database readiness (`200` / `503`), sanitized HTTP error responses (no stack traces), and environment template (`.env.example`).
+- **Digital PDF Extraction & Validation (L1 + L2)**:
+  - **L1 (Header & Totals)**: Extracts `po_number`, `po_date`, `vendor_name`, and `document_total`, normalizes Indian currency (`₹`, `Rs.`, `INR`) and dates, checks arithmetic & duplicates, and tracks `extraction_method`.
+  - **L2 (Line Items)**: Parses line-item tables (`sku`, `description`, `quantity`, `unit_price`, `line_total`) including wrapped multi-line descriptions (`MC-027`).
   - **Sample PDFs Verified**:
-    - `sample_1_digital.pdf`: Extracted 5 items (`₹2,54,200.00`, `totals_match: true`, wrapped `MC-027` merged).
-    - `sample_2_mismatch.pdf`: Flags `₹1,24,500.00` line sum vs `₹1,42,500.00` printed total (`422` blocks submit until fixed).
-    - `sample_3_resent.pdf`: Blocked as duplicate `PO-2026-001` (`409`) without revealing owner or contents.
-    - `sample_4_garbled.pdf`: Detected as unreadable text layer (`extraction_method: "manual"`), zero garbage injected, opens editable form beside the signed PDF preview.
+    - `sample_1_digital.pdf`: Extracts 5 items (`₹2,54,200.00`, `totals_match: true`, wrapped `MC-027` merged).
+    - `sample_2_mismatch.pdf`: Flags `₹1,24,500.00` line-item sum vs. `₹1,42,500.00` printed total and blocks submission until corrected.
+    - `sample_3_resent.pdf`: Rejects duplicate `PO-2026-001` without exposing existing owner or PO data.
+    - `sample_4_garbled.pdf`: Detects unreadable text encoding (`extraction_method: "manual"`), avoids injecting garbage text, and opens a clean editable form beside the signed PDF preview.
 
 ---
 
-## 3. System Architecture
+## 4. System Architecture
 
-The application is structured as a **layered Go Modular Monolith** with strict separation between HTTP transport, business/transaction orchestration, domain types, SQL repositories, and external adapters:
+The application is built as a **layered Go Modular Monolith** with strict boundaries between HTTP transport, business logic, SQL persistence, PDF parsing, and object storage:
 
 ```mermaid
 flowchart TB
-    Client["Browser UI (Light/Dark) / curl / Postman"]
+    Client["Browser UI (Light/Dark) / API Client"]
     Client -->|"HTTPS + HttpOnly Cookies / Bearer JWT"| MW["Transport Middlewares (RequestID -> Recoverer -> slog Logger -> RequireAuth -> RequireRole)"]
 
     subgraph Monolith["Go Modular Monolith (Single Docker Container)"]
@@ -56,24 +75,24 @@ flowchart TB
     end
 
     ST -->|"HTTPS PUT / Presigned GET"| OBJ[("Neon Object Storage (Private 'uploads' bucket)")]
-    REPO -->|"pgxpool (Pooled Runtime) / pgx5 (Unpooled Migrations)"| DB[("Neon PostgreSQL 18")]
+    REPO -->|"pgxpool (Pooled Runtime) / pgx (Unpooled Migrations)"| DB[("Neon PostgreSQL")]
 ```
 
 ### Package Layout
-- `cmd/server`, `cmd/migrate`, `cmd/seed`, `cmd/mockstorage`: Entrypoints (HTTP server, migration CLI, idempotent user seeder + `--reset`, local storage emulator).
-- `internal/domain`: Pure entities (`User`, `PurchaseOrder`, `LineItem`, `ActionHistory`) and typed sentinel errors.
-- `internal/service`: `AuthService` (HS256 JWT + DB refresh rotation), `POService` (ACID transactions, ownership & separation-of-duties enforcement), `EvaluatePOChecks`.
-- `internal/repository/postgres`: Pure SQL repositories accepting `DBTX` (`*pgxpool.Pool` or `pgx.Tx`), including `FOR UPDATE` locks and conditional atomic transitions.
-- `internal/pdf`: `pdftotext -layout` wrapper, garble detector, date/money normalizers, table parser.
-- `internal/storage`: AWS SigV4 path-style S3 client (`s3.go`) + Supabase Storage client (`supabase.go`).
-- `internal/transport/http`: `chi` router, `RequireAuth` (`401`) / `RequireCreator` (`403`) / `RequireApprover` (`403`) middlewares, error-sanitizing handlers, and embedded UI handler.
-- `migrations/` & `web/`: Embedded SQL `.up`/`.down` migrations and embedded frontend assets (`index.html`, `app.js`, `styles.css`).
+- `cmd/server`, `cmd/migrate`, `cmd/seed`, `cmd/mockstorage`: Binaries for the HTTP server, SQL migrations, idempotent user seeding (`--reset` support), and a local S3-compatible emulator.
+- `internal/domain`: Core domain models (`User`, `PurchaseOrder`, `LineItem`, `ActionHistory`) and typed sentinel errors.
+- `internal/service`: `AuthService` (JWT + refresh token lifecycle), `POService` (ACID state transitions, ownership & separation-of-duties rules), and `EvaluatePOChecks`.
+- `internal/repository/postgres`: SQL repositories accepting `DBTX` (`*pgxpool.Pool` or `pgx.Tx`), using `FOR UPDATE` row locks and conditional atomic state updates.
+- `internal/pdf`: `pdftotext -layout` runner, readability heuristic (`CheckReadability`), Indian currency/date normalizers, and table parser.
+- `internal/storage`: AWS SigV4 path-style S3 client (`s3.go`) with Supabase Storage fallback (`supabase.go`).
+- `internal/transport/http`: `chi` router, auth/role middlewares, JSON handlers, and embedded static file serving (`web/`).
+- `migrations/` & `web/`: Embedded `.up`/`.down` SQL migrations and embedded frontend assets (`index.html`, `app.js`, `styles.css`).
 
 ---
 
-## 4. Sample Request Workflows
+## 5. Sample Request Workflow
 
-### A. Upload Request Journey (`POST /api/pos/upload`)
+The core ingestion path streams the uploaded PDF directly through Poppler in memory, enforces uniqueness before writing blobs, persists the PO and line items inside one ACID transaction, and returns a short-lived signed URL for side-by-side verification:
 
 ```mermaid
 sequenceDiagram
@@ -86,11 +105,11 @@ sequenceDiagram
     participant DB as Neon PostgreSQL (ACID Tx)
 
     Creator->>MW: POST /api/pos/upload (multipart PDF <= 5 MB + pep_access cookie)
-    MW->>MW: Verify HS256 JWT (401) & IsCreator (403)
+    MW->>MW: Verify HS256 JWT & Creator Role
     MW->>Handler: Forward authorized request
-    Handler->>PDF: Check %PDF- header + pipe bytes to `pdftotext -layout - -`
+    Handler->>PDF: Verify %PDF- magic bytes & pipe to `pdftotext -layout - -`
     PDF-->>Handler: Layout text -> CheckReadability -> ParseDigitalPOText (or manual fallback)
-    Handler->>DB: ExistsPONumber check (fast 409 if duplicate, no owner leak)
+    Handler->>DB: ExistsPONumber check (fast duplicate guard, no owner leak)
     Handler->>S3: SigV4 PUT /{bucket}/pos/{userId}/uploads/{rand}.pdf
     S3-->>Handler: 200 OK
     Handler->>DB: BEGIN Tx -> INSERT purchase_orders (UNIQUE po_number) + po_line_items + po_action_history ('CREATED') -> COMMIT
@@ -98,90 +117,41 @@ sequenceDiagram
     Handler-->>Creator: 201 Created (DRAFT PO + validation issues/warnings + signed PDF URL)
 ```
 
-### B. Sample End-to-End Lifecycle (`curl`)
-
-```bash
-BASE="https://two3je1082-mcaffeine-fde.onrender.com"
-
-# 1. Login as creator1 (stores pep_access + pep_refresh HttpOnly cookies)
-curl -sS -c c1.cookies -X POST "$BASE/api/auth/login" \
-  -H "Content-Type: application/json" \
-  -d '{"login":"creator1","password":"Creator1@123"}'
-
-# 2. Upload digital PO PDF -> 201 DRAFT with extracted items & math check
-PO_ID=$(curl -sS -b c1.cookies -F "file=@sample_1_digital.pdf" "$BASE/api/pos/upload" \
-  | python3 -c "import sys,json; print(json.load(sys.stdin)['purchase_order']['id'])")
-
-# 3. Submit PO -> 200 SUBMITTED (re-runs all server math & duplicate checks)
-curl -sS -b c1.cookies -X POST "$BASE/api/pos/$PO_ID/submit"
-
-# 4. Login as approver1 & reject with reason -> 200 REJECTED (blank reason fails with 400)
-curl -sS -c a1.cookies -X POST "$BASE/api/auth/login" \
-  -H "Content-Type: application/json" \
-  -d '{"login":"approver1","password":"Approver1@123"}'
-
-curl -sS -b a1.cookies -X POST "$BASE/api/pos/$PO_ID/reject" \
-  -H "Content-Type: application/json" -d '{"reason":"Verify unit rate"}'
-
-# 5. Creator1 updates & resubmits -> 200 SUBMITTED; Approver1 approves -> 200 APPROVED (final)
-curl -sS -b c1.cookies -X POST "$BASE/api/pos/$PO_ID/submit"
-curl -sS -b a1.cookies -X POST "$BASE/api/pos/$PO_ID/approve"
-
-# 6. Second approve fails -> 409 Conflict (enforced atomically in SQL)
-curl -i -sS -b a1.cookies -X POST "$BASE/api/pos/$PO_ID/approve"
-```
+Once uploaded as a `DRAFT`, the PO moves through the remaining stages:
+1. **Review & Submit**: The creator edits header fields or line items (including 1-click math reconciliation helpers in the UI) and calls `POST /api/pos/{id}/submit`, which re-runs all server-side math and duplicate checks before moving the PO to `SUBMITTED`.
+2. **Approve or Reject**: A distinct Approver reviews the `SUBMITTED` queue alongside the presigned PDF preview and either approves (`APPROVED`, terminal) or rejects with a mandatory reason (`REJECTED`, allowing the creator to fix and resubmit).
 
 ---
 
-## 5. Key Design Decisions & Trade-Offs
+## 6. Key Design Decisions & Trade-Offs
 
-| Decision | Choice Made | Why & Trade-Offs |
+| Decision | Choice Made | Rationale & Trade-Offs |
 | :--- | :--- | :--- |
-| **Architecture** | **Go Modular Monolith** | Avoids microservices network hops and multi-container free-tier cold starts while keeping clean package boundaries (`domain`, `service`, `repository`, `transport`). Enables single-DB **ACID transactions** across `purchase_orders`, `po_line_items`, and `po_action_history`. |
-| **PDF Extraction** | **`pdftotext -layout` (`stdin`/`stdout`) + deterministic parser** | Zero external API cost, zero LLM hallucination risk, zero third-party vendor document leakage, and sub-50ms execution with no local temp files. Trade-off: relies on Poppler binary inside Docker (`Dockerfile`) and assumes structured text tables (mitigated by clean manual fallback + editable review UI). |
-| **Authentication** | **15m HS256 Access JWT + DB-backed Rotating Refresh Token** | Combines fast stateless JWT auth with instant DB revocation, rotation (`replaced_by`), and replay/reuse detection (replaying a rotated refresh token revokes all active tokens for that user). Trade-off: role edits take effect on refresh/login rather than mid-15m window. |
-| **Database Connections** | **Pooled `DATABASE_URL` + Unpooled `DATABASE_URL_UNPOOLED` + IPv4-first DNS** | Follows Neon best practices: runtime traffic uses PgBouncer (`-pooler`), while `golang-migrate` uses direct `DATABASE_URL_UNPOOLED` to avoid transaction-pooling issues. Added IPv4-first `LookupFunc` + 5s `ConnectTimeout` in `internal/db/postgres.go` to prevent stalling when `AAAA` IPv6 routes are unreachable. |
-| **Object Storage** | **Neon Object Storage (`s3.go`, path-style SigV4) + Supabase fallback** | Keeps Postgres and the private PDF bucket (`uploads`) in one Neon project without Supabase's 7-day inactivity pause, using standard AWS SigV4 presigned URLs. |
-| **Money & Dates** | **`BIGINT` paise + `DATE` (`YYYY-MM-DD`)** | Eliminates IEEE-754 floating-point drift on currency math; UI formats rupees (`₹1,24,500.00`) and dates (`DD-MM-YYYY`) cleanly. |
-| **Frontend Delivery** | **Embedded HTML/JS/Tailwind (`//go:embed`)** | Single deployable binary with zero separate frontend hosting or CORS issues, featuring Dark/Light mode, KPI cards, drag-and-drop upload, 1-click math fix helpers, and an inline PDF viewer. |
-| **Reset & Deletion** | **`DELETE /api/pos/{id}` (`DRAFT` only) + `POST /api/admin/reset`** | Creators can delete unsubmitted `DRAFT`s, while `SUBMITTED`/`REJECTED`/`APPROVED` POs and action history entries remain immutable (`409`). Approvers can trigger a full demo reset via `POST /api/admin/reset` (configurable via `ALLOW_DEMO_RESET`, defaults `true` for easy re-testing and settable to `false` in strict prod). |
+| **Architecture** | **Go Modular Monolith** | Eliminates microservice network hops and multi-container cold starts while preserving strict package boundaries (`domain`, `service`, `repository`, `transport`). Enables single-DB **ACID transactions** across headers, line items, and audit history. |
+| **PDF Extraction** | **`pdftotext -layout` (`stdin`/`stdout`) + deterministic parser** | Zero API cost, zero LLM hallucination risk, zero external vendor document leakage, and sub-50ms execution with no temp files on disk. Trade-off: requires Poppler in the container image and falls back to manual entry for scanned/custom-encoded PDFs. |
+| **Authentication** | **15m HS256 Access JWT + DB-backed Rotating Refresh Token** | Balances stateless request speed with instant DB revocation, token rotation (`replaced_by`), and replay detection (reusing a rotated refresh token revokes the user's active session chain). |
+| **Database Connections** | **Pooled `DATABASE_URL` + Unpooled `DATABASE_URL_UNPOOLED` + IPv4-first DNS** | Runtime traffic uses Neon's PgBouncer pooler, while `golang-migrate` uses direct connections (`UNPOOLED`) to avoid transaction-pooling issues. Added an IPv4-first `LookupFunc` + 5s `ConnectTimeout` in `internal/db/postgres.go` so unreachable IPv6 (`AAAA`) routes fail fast. |
+| **Object Storage** | **Neon Object Storage (`s3.go`, path-style SigV4) + Supabase fallback** | Consolidates Postgres and private PDF storage (`uploads`) inside one Neon project without 7-day project pauses, using standard AWS SigV4 presigned URLs. |
+| **Money & Dates** | **`BIGINT` paise + `DATE` (`YYYY-MM-DD`)** | Prevents IEEE-754 floating-point rounding drift in financial totals; UI formats Indian grouping (`₹1,24,500.00`) and `DD-MM-YYYY` dates cleanly. |
+| **Frontend Delivery** | **Embedded HTML/JS/Tailwind (`//go:embed`)** | Ships everything in one container with zero CORS configuration or separate static hosting, while providing Light/Dark mode, KPI filters, drag-and-drop upload, math fix buttons, and inline PDF preview. |
+| **Deletion & Demo Reset** | **`DRAFT`-only `DELETE /api/pos/{id}` + `POST /api/admin/reset`** | Creators can discard unsubmitted `DRAFT`s, while submitted/decided POs and audit trails stay immutable. Approvers can reset demo records via the **Reset All POs** button (`ALLOW_DEMO_RESET`, defaults `true` for testing and toggleable to `false` in production). |
 
 ---
 
-## 6. Readable vs. Unreadable PDFs & Adding OCR
+## 7. Readability Heuristic & OCR Extension Path
 
 - **Readability Heuristic** (`internal/pdf/garble.go`, `CheckReadability`):
   1. Flags `< 40` non-whitespace characters as an image scan.
-  2. Requires `>= 85%` standard printable ASCII + `₹`/`–`/`—` (rejects custom/garbled font mappings like `sample_4_garbled.pdf`'s `×¸÷ ¿«°×¦¶...`).
-  3. Requires `>= 45%` alphanumeric characters and `>= 2` PO domain tokens (`purchase`, `order`, `vendor`, `total`, `qty`, `sku`, etc.).
-- **Adding OCR later (out of scope per brief)**: Install `tesseract-ocr` in `Dockerfile`, render pages via `pdftoppm -png -r 200` → `tesseract stdin stdout --psm 6`, extend `ParseDigitalPOText` for boxed headers/`Sr.`/`Grand Total` templates, and pass output through the exact same `EvaluatePOChecks` server checks.
+  2. Requires `>= 85%` standard printable ASCII + `₹`/`–`/`—` (rejects custom font/CID garbling like `sample_4_garbled.pdf`'s `×¸÷ ¿«°×¦¶...`).
+  3. Requires `>= 45%` alphanumeric characters and `>= 2` PO domain keywords (`purchase`, `order`, `vendor`, `total`, `qty`, `sku`, etc.).
+- **Adding OCR Later**: Install `tesseract-ocr` in `Dockerfile`, render pages via `pdftoppm -png -r 200` → `tesseract stdin stdout --psm 6`, adapt `ParseDigitalPOText` for boxed/noisy layouts, and route extracted values through the existing `EvaluatePOChecks` server validation pipeline.
 
 ---
 
-## 7. `401 / 403 / 404` Choices & Permission Check Locations
+## 8. Edge Cases Handled, Limitations & Local Setup
 
-- **`401 Unauthorized`**: Missing, expired, or forged (`alg: none`) Access JWT or revoked/reused Refresh Token.
-- **`403 Forbidden`**: Missing role capability (`approver1` creating/editing/submitting; `creator1` approving/rejecting) or **self-approval/self-rejection** (`lead1` on their own PO).
-- **`404 Not Found` (Cross-creator PO access)**: `GET / PUT / DELETE / POST submit / POST pdf` by `creator2` on `creator1`'s PO returns `404` rather than `403` to prevent PO ID enumeration (matching duplicate-PO errors never revealing whose PO exists).
-
-| Rule | Exact Code Location |
-| :--- | :--- |
-| Valid Access JWT (`401`) | `RequireAuth` in `internal/transport/http/middleware/auth.go:L20-L39` |
-| Creator / Approver role (`403`) | `RequireCreator` (`L42-L55`) & `RequireApprover` (`L58-L71`) in `middleware/auth.go` |
-| Creator isolation (`GET`, `404`) | `canViewPO` (`L664-L672`) & `GetPO` (`L227-L229`) in `internal/service/po_service.go` |
-| Creator-only edit & status lock (`404`/`409`) | `UpdatePO` (`L258-L264`) & `SubmitPO` (`L329-L334`) in `internal/service/po_service.go` |
-| Draft-only delete (`404`/`409`) | `DeleteDraftPO` in `internal/service/po_service.go:L549-L586` |
-| No self-approve / self-reject (`403`) | `decidePO` (`L435-L438`) in `internal/service/po_service.go` & SQL `WHERE created_by <> $2` in `po_repo.go:L373` |
-| Atomic approve/reject (`409` on double-click) | `TransitionDecision` in `internal/repository/postgres/po_repo.go:L366-L380` |
-| Non-empty rejection reason (`400`) | `RejectPO` in `internal/service/po_service.go:L409-L415` |
-| Unique `po_number` (`409` no leak) | `uq_purchase_orders_po_number_normalized` in `migrations/000001_init_schema.up.sql:L38-L40` & `IsUniqueViolation` in `po_repo.go:L58` |
-
----
-
-## 8. Messiness Handled, Known Limitations & Running Locally
-
-- **Messiness Handled**: `₹` / `Rs.` / `INR` with Indian lakh grouping (`1,24,500.00`), dates (`15-11-2026`, `15/11/2026`, `15.11.2026`, `15 Nov 2026`), label variants (`PO Number`, `P.O. #`, `Order No.`), wrapped 2-line descriptions (`MC-027`), and garbled text layers.
-- **Known Limitations / Next Steps**: Scanned/garbled PDFs require manual entry (no OCR yet); line-item parser expects `2+` space column separators in `pdftotext -layout` output; Render free tier sleeps when idle (30–60s first wakeup) and Neon computes scale to zero when idle.
+- **Formatting Messiness Handled**: `₹` / `Rs.` / `INR` symbols with Indian lakh grouping (`1,24,500.00`), mixed date formats (`15-11-2026`, `15/11/2026`, `15.11.2026`, `15 Nov 2026`), label variants (`PO Number`, `P.O. #`, `Order No.`), wrapped 2-line descriptions (`MC-027`), and garbled text layers.
+- **Known Limitations**: Scanned/garbled PDFs require manual data entry (OCR out of scope); the line-item parser expects `2+` space column separators from `pdftotext -layout`; Render free instances and Neon free computes scale down when idle (30–60s cold wake-up on the first request).
 
 **Quick local demo (local Postgres on `:5433` + in-memory storage emulator on `:9090`):**
 ```bash
@@ -189,15 +159,15 @@ curl -i -sS -b a1.cookies -X POST "$BASE/api/pos/$PO_ID/approve"
 # Open http://localhost:8080
 ```
 
-**With `.env` / `.env.local` (Neon Postgres + Neon Object Storage):**
+**Run against Neon Postgres & Neon Object Storage:**
 ```bash
-cp .env.example .env   # fill DATABASE_URL, DATABASE_URL_UNPOOLED, AUTH_SECRET, AWS_*
+cp .env.example .env   # set DATABASE_URL, DATABASE_URL_UNPOOLED, AUTH_SECRET, AWS_*
 go run ./cmd/migrate up
-go run ./cmd/seed          # add --reset to wipe test POs/PDFs and re-seed fresh users
+go run ./cmd/seed      # add --reset to wipe POs/PDFs and re-seed default users
 go run ./cmd/server
 ```
 
-**Run build & full automated test suite:**
+**Run build & automated test suite:**
 ```bash
 npm run build && go test -v -race ./...
 ```
