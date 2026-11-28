@@ -327,6 +327,20 @@ func (r *PORepo) UpdatePDF(ctx context.Context, poID, storageKey, filename strin
 	return nil
 }
 
+func (r *PORepo) DeleteDraft(ctx context.Context, poID, creatorID string) (bool, error) {
+	const q = `
+		DELETE FROM purchase_orders
+		WHERE id = $1::uuid
+			AND created_by = $2::uuid
+			AND status = 'DRAFT'
+	`
+	tag, err := r.db.Exec(ctx, q, poID, creatorID)
+	if err != nil {
+		return false, fmt.Errorf("delete draft po: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 func (r *PORepo) TransitionToSubmitted(ctx context.Context, poID, creatorID string, totalsMatch bool, calculatedTotalPaise *int64, warning string) (bool, error) {
 	const q = `
 		UPDATE purchase_orders

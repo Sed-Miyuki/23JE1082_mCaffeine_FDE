@@ -545,6 +545,46 @@ func (s *POService) AttachPDF(ctx context.Context, user domain.AuthUser, poID, f
 	return updated, nil
 }
 
+// DeleteDraftPO deletes a DRAFT PO owned by the Creator (never SUBMITTED, REJECTED, or APPROVED POs).
+func (s *POService) DeleteDraftPO(ctx context.Context, user domain.AuthUser, poID string) error {
+	if !user.IsCreator {
+		return domain.ErrForbidden
+	}
+
+	var storageKey string
+	err := s.tx.RunInTx(ctx, func(txCtx context.Context, repos TxRepos) error {
+		existing, err := repos.POs.GetByIDForUpdate(txCtx, poID)
+		if err != nil {
+			return err
+		}
+		if existing.CreatedBy != user.ID {
+			return domain.ErrNotFound
+		}
+		if existing.Status != domain.StatusDraft {
+			return domain.ErrConflict
+		}
+		deleted, err := repos.POs.DeleteDraft(txCtx, poID, user.ID)
+		if err != nil {
+			return err
+		}
+		if !deleted {
+			return domain.ErrConflict
+		}
+		storageKey = existing.PDFStorageKey
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+
+	if storageKey != "" && storageKey != "manual-entry" && s.storage != nil && s.storage.IsConfigured() {
+		if delErr := s.storage.DeletePDF(ctx, storageKey); delErr != nil && s.logger != nil {
+			s.logger.Warn("pdf_delete_cleanup_failed", "po_id", poID, "error", delErr.Error())
+		}
+	}
+	return nil
+}
+
 func (s *POService) enrichPOView(ctx context.Context, user domain.AuthUser, po *domain.PurchaseOrder, checks CheckResult) {
 	po.ValidationErrors = checks.Errors
 	po.ValidationWarnings = checks.Warnings

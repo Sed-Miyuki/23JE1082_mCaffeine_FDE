@@ -7,12 +7,15 @@
     statusFilter: "",
     currentPO: null,
     isNewDraft: false,
+    deleteArmed: false,
   };
 
   const els = {
     topbar: document.getElementById("topbar"),
     userBadge: document.getElementById("user-badge"),
     toast: document.getElementById("global-toast"),
+    toastText: document.getElementById("global-toast-text"),
+    toastClose: document.getElementById("global-toast-close"),
     viewLogin: document.getElementById("view-login"),
     viewDashboard: document.getElementById("view-dashboard"),
     viewDetail: document.getElementById("view-detail"),
@@ -27,6 +30,8 @@
     uploadBtnLabel: document.getElementById("upload-btn-label"),
     searchPOs: document.getElementById("search-pos"),
     filterStatus: document.getElementById("filter-status"),
+    btnRefreshDashboard: document.getElementById("btn-refresh-dashboard"),
+    btnClearFilters: document.getElementById("btn-clear-filters"),
     poTableBody: document.getElementById("po-table-body"),
     poEmptyState: document.getElementById("po-empty-state"),
     detailBadges: document.getElementById("detail-header-badges"),
@@ -38,12 +43,14 @@
     fieldPODateDisplay: document.getElementById("field-po-date-display"),
     fieldVendor: document.getElementById("field-vendor-name"),
     fieldDocTotal: document.getElementById("field-doc-total"),
+    btnMatchLineSum: document.getElementById("btn-match-line-sum"),
     calcTotalDisplay: document.getElementById("calc-total-display"),
     totalsMatchBadge: document.getElementById("totals-match-badge"),
     lineItemsBody: document.getElementById("line-items-body"),
     btnAddLine: document.getElementById("btn-add-line"),
     detailCreatorBar: document.getElementById("detail-creator-bar"),
     detailSelfApproveNote: document.getElementById("detail-self-approve-note"),
+    btnDeleteDraft: document.getElementById("btn-delete-draft"),
     btnSaveDraft: document.getElementById("btn-save-draft"),
     btnSubmitPO: document.getElementById("btn-submit-po"),
     detailApproverBar: document.getElementById("detail-approver-bar"),
@@ -115,11 +122,11 @@
       success: "bg-emerald-50 border-emerald-200 text-emerald-800",
       error: "bg-rose-50 border-rose-200 text-rose-800",
     };
-    els.toast.className = `mb-4 p-3.5 rounded-xl border text-sm font-medium shadow-sm ${styles[kind] || styles.info}`;
-    els.toast.textContent = msg;
+    els.toast.className = `mb-4 p-3.5 rounded-xl border text-sm font-medium shadow-sm flex items-center justify-between gap-3 ${styles[kind] || styles.info}`;
+    els.toastText.textContent = msg;
     els.toast.classList.remove("hidden");
     clearTimeout(showToast._t);
-    showToast._t = setTimeout(() => els.toast.classList.add("hidden"), 5500);
+    showToast._t = setTimeout(() => els.toast.classList.add("hidden"), 6000);
   }
 
   async function apiFetch(url, options = {}, retried = false) {
@@ -152,6 +159,16 @@
     };
     const cls = map[status] || map.DRAFT;
     return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${cls}">${escapeHTML(status)}</span>`;
+  }
+
+  function mathBadgeHTML(po) {
+    if (po.calculated_total_paise === null || po.calculated_total_paise === undefined) {
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200">No lines</span>`;
+    }
+    if (po.totals_match) {
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Matched ✓</span>`;
+    }
+    return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">Mismatch !</span>`;
   }
 
   function setLoggedOut() {
@@ -255,6 +272,9 @@
   function renderPOTable() {
     const q = state.searchQuery.trim().toLowerCase();
     const st = state.statusFilter;
+    const hasFilter = Boolean(q || st);
+    els.btnClearFilters.classList.toggle("hidden", !hasFilter);
+
     const filtered = state.pos.filter((po) => {
       if (st && po.status !== st) return false;
       if (!q) return true;
@@ -284,6 +304,7 @@
           <td class="px-4 py-3 text-slate-700">${escapeHTML(po.vendor_name || "—")}</td>
           <td class="px-4 py-3 text-slate-600">${escapeHTML(po.created_by_username || po.created_by)}${ownNote}</td>
           <td class="px-4 py-3 text-right font-mono font-semibold text-slate-900">${escapeHTML(formatPaiseINR(po.document_total_paise))}</td>
+          <td class="px-4 py-3">${mathBadgeHTML(po)}</td>
           <td class="px-4 py-3"><span class="px-2 py-0.5 text-[11px] font-medium rounded-md bg-slate-100 text-slate-700">${escapeHTML(po.extraction_method)}</span></td>
           <td class="px-4 py-3">${statusBadgeHTML(po.status)}</td>
           <td class="px-4 py-3 text-right">
@@ -302,6 +323,7 @@
     try {
       const data = await apiFetch(`/api/pos/${encodeURIComponent(poID)}`);
       state.isNewDraft = false;
+      state.deleteArmed = false;
       state.currentPO = data.purchase_order;
       renderDetailView();
     } catch (err) {
@@ -311,6 +333,7 @@
 
   function openNewManualDraft() {
     state.isNewDraft = true;
+    state.deleteArmed = false;
     state.currentPO = {
       id: null,
       po_number: "",
@@ -412,6 +435,10 @@
     els.btnSubmitPO.textContent = po.status === "REJECTED" ? "Resubmit for Approval" : "Submit for Approval";
     els.btnSubmitPO.classList.toggle("hidden", state.isNewDraft);
 
+    const canDeleteDraft = Boolean(!state.isNewDraft && canEdit && po.status === "DRAFT");
+    els.btnDeleteDraft.classList.toggle("hidden", !canDeleteDraft);
+    els.btnDeleteDraft.textContent = state.deleteArmed ? "Click again to confirm delete" : "Delete Draft";
+
     const showSelfApproveNote = Boolean(
       state.user?.is_approver && po.created_by === state.user.id && po.status === "SUBMITTED"
     );
@@ -495,12 +522,16 @@
     }
   }
 
-  function rowMathBadge(item) {
+  function rowMathBadge(item, idx, canEdit) {
     const expected = Math.round((Number(item.quantity) || 0) * (Number(item.unit_price_paise) || 0));
     const ok = item.quantity > 0 && item.unit_price_paise > 0 && Math.abs(expected - (Number(item.line_total_paise) || 0)) <= 100;
-    return ok
-      ? `<span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 font-bold" title="Qty × Unit Price matches">✓</span>`
-      : `<span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-100 text-rose-700 font-bold" title="Expected ${escapeHTML(formatPaiseINR(expected))}">!</span>`;
+    if (ok) {
+      return `<span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 font-bold" title="Qty × Unit Price matches">✓</span>`;
+    }
+    if (canEdit && item.quantity > 0 && item.unit_price_paise > 0) {
+      return `<button type="button" data-fix-idx="${idx}" class="fix-li-btn px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold hover:bg-rose-200" title="Set to ${escapeHTML(formatPaiseINR(expected))}">Fix</button>`;
+    }
+    return `<span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-100 text-rose-700 font-bold" title="Expected ${escapeHTML(formatPaiseINR(expected))}">!</span>`;
   }
 
   function renderLineItems(items, canEdit) {
@@ -518,7 +549,7 @@
           <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="quantity" type="number" step="any" value="${escapeHTML(item.quantity)}" ${dis} class="po-input li-input w-full rounded-lg border border-slate-300 px-2 py-1 text-right font-mono" /></td>
           <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="unit_price_paise" type="text" value="${escapeHTML(paiseToInput(item.unit_price_paise))}" ${dis} class="po-input li-input w-full rounded-lg border border-slate-300 px-2 py-1 text-right font-mono" /></td>
           <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="line_total_paise" type="text" value="${escapeHTML(paiseToInput(item.line_total_paise))}" ${dis} class="po-input li-input w-full rounded-lg border border-slate-300 px-2 py-1 text-right font-mono" /></td>
-          <td class="px-1.5 py-1.5 text-center" data-check-idx="${idx}">${rowMathBadge(item)}</td>
+          <td class="px-1.5 py-1.5 text-center" data-check-idx="${idx}">${rowMathBadge(item, idx, canEdit)}</td>
           <td class="px-1.5 py-1.5 text-center">${canEdit ? `<button data-remove-idx="${idx}" type="button" class="remove-li-btn text-rose-600 hover:text-rose-800 font-bold text-base">&times;</button>` : ""}</td>
         </tr>`;
       })
@@ -530,7 +561,8 @@
         const idx = Number(inp.dataset.idx);
         const cell = els.lineItemsBody.querySelector(`[data-check-idx="${idx}"]`);
         if (cell && state.currentPO.line_items[idx]) {
-          cell.innerHTML = rowMathBadge(state.currentPO.line_items[idx]);
+          cell.innerHTML = rowMathBadge(state.currentPO.line_items[idx], idx, canEdit);
+          bindRowFixButtons();
         }
         updateTotalsPreview();
       });
@@ -539,6 +571,21 @@
       btn.addEventListener("click", () => {
         syncLineItemsFromDOM();
         state.currentPO.line_items.splice(Number(btn.dataset.removeIdx), 1);
+        renderLineItems(state.currentPO.line_items, true);
+        updateTotalsPreview();
+      });
+    });
+    bindRowFixButtons();
+  }
+
+  function bindRowFixButtons() {
+    els.lineItemsBody.querySelectorAll(".fix-li-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        syncLineItemsFromDOM();
+        const idx = Number(btn.dataset.fixIdx);
+        const item = state.currentPO.line_items[idx];
+        if (!item) return;
+        item.line_total_paise = Math.round((Number(item.quantity) || 0) * (Number(item.unit_price_paise) || 0));
         renderLineItems(state.currentPO.line_items, true);
         updateTotalsPreview();
       });
@@ -569,14 +616,20 @@
   function updateTotalsPreview() {
     const items = state.currentPO?.line_items || [];
     const docPaise = parseRupeesToPaise(els.fieldDocTotal.value);
+    const canEdit = Boolean(state.currentPO?.can_edit);
+
     if (items.length === 0) {
       els.calcTotalDisplay.textContent = "—";
+      els.btnMatchLineSum.classList.add("hidden");
       els.totalsMatchBadge.innerHTML = `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">Line items not checked</span>`;
       return;
     }
     const calcSum = items.reduce((acc, it) => acc + (Number(it.line_total_paise) || 0), 0);
     els.calcTotalDisplay.textContent = formatPaiseINR(calcSum);
-    if (docPaise !== null && !Number.isNaN(docPaise) && Math.abs(calcSum - docPaise) <= 100) {
+    const matches = docPaise !== null && !Number.isNaN(docPaise) && Math.abs(calcSum - docPaise) <= 100;
+    els.btnMatchLineSum.classList.toggle("hidden", !canEdit || matches);
+
+    if (matches) {
       els.totalsMatchBadge.innerHTML = `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">Totals Match ✓</span>`;
     } else {
       els.totalsMatchBadge.innerHTML = `<span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold">Totals Mismatch !</span>`;
@@ -629,6 +682,7 @@
     try {
       const data = await apiFetch("/api/pos/upload", { method: "POST", body: fd });
       state.isNewDraft = false;
+      state.deleteArmed = false;
       state.currentPO = data.purchase_order;
       renderDetailView();
       if (state.currentPO.extraction_method === "manual") {
@@ -639,11 +693,13 @@
     } catch (err) {
       showToast(err.message, "error");
     } finally {
-      els.uploadBtnLabel.textContent = "Choose PDF";
+      els.uploadBtnLabel.textContent = "Upload PO PDF";
     }
   }
 
   // Event bindings
+  els.toastClose.addEventListener("click", () => els.toast.classList.add("hidden"));
+
   els.btnTogglePassword.addEventListener("click", () => {
     const isPwd = els.loginPassword.type === "password";
     els.loginPassword.type = isPwd ? "text" : "password";
@@ -694,6 +750,14 @@
     state.statusFilter = els.filterStatus.value;
     renderPOTable();
   });
+  els.btnRefreshDashboard.addEventListener("click", renderDashboard);
+  els.btnClearFilters.addEventListener("click", () => {
+    state.searchQuery = "";
+    state.statusFilter = "";
+    els.searchPOs.value = "";
+    els.filterStatus.value = "";
+    renderPOTable();
+  });
 
   document.getElementById("btn-new-manual-po").addEventListener("click", openNewManualDraft);
   document.getElementById("btn-back-dashboard").addEventListener("click", renderDashboard);
@@ -703,10 +767,35 @@
     els.fieldPODateDisplay.textContent = els.fieldPODate.value ? `(${formatDateDDMMYYYY(els.fieldPODate.value)})` : "";
   });
 
+  els.btnMatchLineSum.addEventListener("click", () => {
+    syncLineItemsFromDOM();
+    const calcSum = (state.currentPO?.line_items || []).reduce((acc, it) => acc + (Number(it.line_total_paise) || 0), 0);
+    els.fieldDocTotal.value = paiseToInput(calcSum);
+    updateTotalsPreview();
+  });
+
   els.btnAddLine.addEventListener("click", () => {
     syncLineItemsFromDOM();
     state.currentPO.line_items.push({ sku: "", description: "", quantity: 1, unit_price_paise: 0, line_total_paise: 0 });
     renderLineItems(state.currentPO.line_items, true);
+  });
+
+  els.btnDeleteDraft.addEventListener("click", async () => {
+    if (!state.currentPO?.id) return;
+    if (!state.deleteArmed) {
+      state.deleteArmed = true;
+      els.btnDeleteDraft.textContent = "Click again to confirm delete";
+      return;
+    }
+    try {
+      await apiFetch(`/api/pos/${encodeURIComponent(state.currentPO.id)}`, { method: "DELETE" });
+      showToast("Draft PO deleted.", "info");
+      renderDashboard();
+    } catch (err) {
+      state.deleteArmed = false;
+      els.btnDeleteDraft.textContent = "Delete Draft";
+      showToast(err.message, "error");
+    }
   });
 
   els.btnSaveDraft.addEventListener("click", async () => {

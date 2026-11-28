@@ -32,6 +32,7 @@ type PORepository interface {
 	ListVisible(ctx context.Context, user domain.AuthUser, scope string) ([]domain.PurchaseOrder, error)
 	ExistsPONumber(ctx context.Context, poNumber string, excludePOID string) (bool, error)
 	UpdatePDF(ctx context.Context, poID, storageKey, filename string) error
+	DeleteDraft(ctx context.Context, poID, creatorID string) (bool, error)
 	TransitionToSubmitted(ctx context.Context, poID, creatorID string, totalsMatch bool, calculatedTotalPaise *int64, warning string) (bool, error)
 	TransitionDecision(ctx context.Context, poID, approverID string, targetStatus domain.POStatus) (bool, error)
 }
@@ -41,6 +42,7 @@ type ObjectStorage interface {
 	IsConfigured() bool
 	UploadPDF(ctx context.Context, objectKey string, data []byte, contentType string) error
 	CreateSignedURL(ctx context.Context, objectKey string, expiresInSeconds int) (string, error)
+	DeletePDF(ctx context.Context, objectKey string) error
 }
 
 // HistoryRepository defines append-only persistence operations for PO audit history.

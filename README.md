@@ -3,7 +3,7 @@
 - **Full Name**: Vian
 - **Admission Number**: `23JE1082`
 - **Repository**: `23JE1082_mCaffeine_FDE`
-- **Live URL**: `<REPLACE_WITH_LIVE_RENDER_URL>` *(verified locally on `http://localhost:8080`; ready for Render Docker deploy)*
+- **Live URL**: https://two3je1082-mcaffeine-fde.onrender.com *(deployed via Docker on Render + Neon Postgres + Neon Object Storage)*
 
 ---
 
@@ -105,11 +105,11 @@ flowchart LR
 # Open http://localhost:8080
 ```
 
-**With hosted `.env` (Neon + Supabase Storage):**
+**With hosted `.env` / `.env.local` (Neon Postgres + Neon Object Storage):**
 ```bash
-cp .env.example .env   # fill DATABASE_URL, AUTH_SECRET, SUPABASE_URL, SUPABASE_SERVICE_KEY
+cp .env.example .env   # fill DATABASE_URL, DATABASE_URL_UNPOOLED, AUTH_SECRET, AWS_*
 go run ./cmd/migrate up
-go run ./cmd/seed
+go run ./cmd/seed          # add --reset to clear test POs/PDFs and re-seed fresh users
 go run ./cmd/server
 ```
 

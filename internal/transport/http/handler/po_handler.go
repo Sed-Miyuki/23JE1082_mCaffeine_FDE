@@ -225,3 +225,15 @@ func (h *POHandler) UploadPDF(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"purchase_order": po})
 }
+
+// Delete deletes a DRAFT PO owned by the current Creator.
+func (h *POHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	user, _ := middleware.GetAuthUser(r.Context())
+	poID := chi.URLParam(r, "id")
+
+	if err := h.poSvc.DeleteDraftPO(r.Context(), user, poID); err != nil {
+		handleServiceError(w, r, h.logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}

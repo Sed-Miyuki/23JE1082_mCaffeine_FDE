@@ -177,6 +177,64 @@ func (s *S3Storage) CreateSignedURL(_ context.Context, objectKey string, expires
 	return fmt.Sprintf("%s%s?%s&X-Amz-Signature=%s", s.endpointURL, canonicalURI, canonicalQuery, sig), nil
 }
 
+// DeletePDF deletes objectKey from the private bucket using path-style AWS SigV4 DELETE.
+func (s *S3Storage) DeletePDF(ctx context.Context, objectKey string) error {
+	if !s.IsConfigured() {
+		return nil
+	}
+	now := s.nowFn().UTC()
+	amzDate := now.Format("20060102T150405Z")
+	dateStamp := now.Format("20060102")
+
+	canonicalURI := s.canonicalPath(objectKey)
+	payloadHash := sha256Hex(nil)
+
+	canonicalHeaders := fmt.Sprintf("host:%s\nx-amz-content-sha256:%s\nx-amz-date:%s\n",
+		s.host, payloadHash, amzDate)
+	signedHeaders := "host;x-amz-content-sha256;x-amz-date"
+
+	canonicalRequest := strings.Join([]string{
+		http.MethodDelete,
+		canonicalURI,
+		"",
+		canonicalHeaders,
+		signedHeaders,
+		payloadHash,
+	}, "\n")
+
+	scope := fmt.Sprintf("%s/%s/s3/aws4_request", dateStamp, s.region)
+	stringToSign := strings.Join([]string{
+		"AWS4-HMAC-SHA256",
+		amzDate,
+		scope,
+		sha256Hex([]byte(canonicalRequest)),
+	}, "\n")
+
+	sig := hex.EncodeToString(hmacSHA256(s.signingKey(dateStamp), stringToSign))
+	authHeader := fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s",
+		s.accessKey, scope, signedHeaders, sig)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, s.endpointURL+canonicalURI, nil)
+	if err != nil {
+		return fmt.Errorf("build s3 delete request: %w", err)
+	}
+	req.Header.Set("x-amz-content-sha256", payloadHash)
+	req.Header.Set("x-amz-date", amzDate)
+	req.Header.Set("Authorization", authHeader)
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("s3 delete failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound || (resp.StatusCode >= 200 && resp.StatusCode < 300) {
+		return nil
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	return fmt.Errorf("s3 delete returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+}
+
 func (s *S3Storage) canonicalPath(objectKey string) string {
 	cleanKey := strings.TrimLeft(objectKey, "/")
 	segments := []string{awsURIEncode(s.bucket)}

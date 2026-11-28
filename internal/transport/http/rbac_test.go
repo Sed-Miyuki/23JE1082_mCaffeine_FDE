@@ -295,6 +295,18 @@ func (a *memRepoAdapter) UpdatePDF(_ context.Context, poID, storageKey, filename
 	return nil
 }
 
+func (a *memRepoAdapter) DeleteDraft(_ context.Context, poID, creatorID string) (bool, error) {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	po, ok := a.store.pos[poID]
+	if !ok || po.CreatedBy != creatorID || po.Status != domain.StatusDraft {
+		return false, nil
+	}
+	delete(a.store.pos, poID)
+	delete(a.store.history, poID)
+	return true, nil
+}
+
 func (a *memRepoAdapter) TransitionToSubmitted(_ context.Context, poID, creatorID string, totalsMatch bool, calculatedTotalPaise *int64, warning string) (bool, error) {
 	a.store.mu.Lock()
 	defer a.store.mu.Unlock()
@@ -406,6 +418,13 @@ func (m *memStorage) UploadPDF(_ context.Context, objectKey string, data []byte,
 
 func (m *memStorage) CreateSignedURL(_ context.Context, objectKey string, _ int) (string, error) {
 	return "https://storage.example.test/signed/" + objectKey + "?token=xyz", nil
+}
+
+func (m *memStorage) DeletePDF(_ context.Context, objectKey string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.objects, objectKey)
+	return nil
 }
 
 func setupTestServer(t *testing.T) (http.Handler, *memStore) {
@@ -911,5 +930,65 @@ func TestUploadSamplePDFsWorkflow(t *testing.T) {
 	}
 	if resp4.PurchaseOrder.ExtractionWarning == "" || resp4.PurchaseOrder.PDFSignedURL == "" {
 		t.Fatalf("expected clear warning and signed PDF URL for manual entry on sample_4")
+	}
+}
+
+func TestDeleteDraftPO(t *testing.T) {
+	h, _ := setupTestServer(t)
+	c1 := loginUser(t, h, "creator1", "Pass@123").accessCookie
+	c2 := loginUser(t, h, "creator2", "Pass@123").accessCookie
+	a1 := loginUser(t, h, "approver1", "Pass@123").accessCookie
+
+	rec := doReq(h, http.MethodPost, "/api/pos", c1, map[string]any{
+		"po_number":            "PO-DEL-001",
+		"po_date":              "2026-11-20",
+		"vendor_name":          "Test Vendor",
+		"document_total_paise": 10000,
+		"line_items": []map[string]any{
+			{"sku": "S1", "description": "Item", "quantity": 1, "unit_price_paise": 10000, "line_total_paise": 10000},
+		},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create failed: %d", rec.Code)
+	}
+	var resp struct {
+		PurchaseOrder domain.PurchaseOrder `json:"purchase_order"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	poID := resp.PurchaseOrder.ID
+
+	// Approver cannot delete (403); creator2 cannot delete (404)
+	if r := doReq(h, http.MethodDelete, "/api/pos/"+poID, a1, nil); r.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for approver delete, got %d", r.Code)
+	}
+	if r := doReq(h, http.MethodDelete, "/api/pos/"+poID, c2, nil); r.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for cross-creator delete, got %d", r.Code)
+	}
+
+	// Creator1 deletes DRAFT -> 200 and GET -> 404
+	if r := doReq(h, http.MethodDelete, "/api/pos/"+poID, c1, nil); r.Code != http.StatusOK {
+		t.Fatalf("expected 200 deleting draft, got %d: %s", r.Code, r.Body.String())
+	}
+	if r := doReq(h, http.MethodGet, "/api/pos/"+poID, c1, nil); r.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 after draft delete, got %d", r.Code)
+	}
+
+	// SUBMITTED PO cannot be deleted (409)
+	rec2 := doReq(h, http.MethodPost, "/api/pos", c1, map[string]any{
+		"po_number":            "PO-DEL-002",
+		"po_date":              "2026-11-20",
+		"vendor_name":          "Test Vendor",
+		"document_total_paise": 10000,
+		"line_items": []map[string]any{
+			{"sku": "S1", "description": "Item", "quantity": 1, "unit_price_paise": 10000, "line_total_paise": 10000},
+		},
+	})
+	var resp2 struct {
+		PurchaseOrder domain.PurchaseOrder `json:"purchase_order"`
+	}
+	_ = json.Unmarshal(rec2.Body.Bytes(), &resp2)
+	_ = doReq(h, http.MethodPost, "/api/pos/"+resp2.PurchaseOrder.ID+"/submit", c1, nil)
+	if r := doReq(h, http.MethodDelete, "/api/pos/"+resp2.PurchaseOrder.ID, c1, nil); r.Code != http.StatusConflict {
+		t.Fatalf("expected 409 deleting SUBMITTED PO, got %d", r.Code)
 	}
 }

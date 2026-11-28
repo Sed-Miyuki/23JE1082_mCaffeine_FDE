@@ -129,6 +129,36 @@ func (s *SupabaseStorage) CreateSignedURL(ctx context.Context, objectKey string,
 	return s.baseURL + "/storage/v1" + signed, nil
 }
 
+// DeletePDF deletes objectKey from the Supabase Storage bucket.
+func (s *SupabaseStorage) DeletePDF(ctx context.Context, objectKey string) error {
+	if !s.IsConfigured() {
+		return nil
+	}
+	endpoint := fmt.Sprintf("%s/storage/v1/object/%s/%s",
+		s.baseURL,
+		url.PathEscape(s.bucket),
+		escapeObjectKey(objectKey),
+	)
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, nil)
+	if err != nil {
+		return fmt.Errorf("build storage delete request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+s.serviceKey)
+	req.Header.Set("apikey", s.serviceKey)
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("storage delete failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound || (resp.StatusCode >= 200 && resp.StatusCode < 300) {
+		return nil
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	return fmt.Errorf("storage delete returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+}
+
 func escapeObjectKey(key string) string {
 	parts := strings.Split(strings.TrimLeft(key, "/"), "/")
 	for i := range parts {
