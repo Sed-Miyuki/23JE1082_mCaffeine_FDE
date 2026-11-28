@@ -14,6 +14,8 @@ import (
 
 	"pep-po-tool/internal/config"
 	"pep-po-tool/internal/db"
+	"pep-po-tool/internal/repository/postgres"
+	"pep-po-tool/internal/service"
 	httptransport "pep-po-tool/internal/transport/http"
 	"pep-po-tool/internal/transport/http/handler"
 )
@@ -51,8 +53,27 @@ func main() {
 		logger.Warn("database_url_missing", "message", "DATABASE_URL is not set; /health will report 503")
 	}
 
+	if cfg.AuthSecret == "" {
+		logger.Warn("auth_secret_ephemeral", "message", "AUTH_SECRET not set; using ephemeral key for development")
+	}
+
+	userRepo := postgres.NewUserRepo(pool)
+	poRepo := postgres.NewPORepo(pool)
+	historyRepo := postgres.NewHistoryRepo(pool)
+	txRunner := postgres.NewPostgresTxRunner(db.NewTxManager(pool))
+
+	authSvc, err := service.NewAuthService(userRepo, cfg.AuthSecret)
+	if err != nil {
+		logger.Error("auth_service_init_failed", "error", err.Error())
+		os.Exit(1)
+	}
+	poSvc := service.NewPOService(poRepo, historyRepo, txRunner)
+
 	healthHandler := handler.NewHealthHandler(pool, logger)
-	router := httptransport.NewRouter(logger, healthHandler)
+	authHandler := handler.NewAuthHandler(authSvc, cfg.CookieSecure, logger)
+	poHandler := handler.NewPOHandler(poSvc, logger)
+
+	router := httptransport.NewRouter(logger, authSvc, healthHandler, authHandler, poHandler)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,

@@ -1,0 +1,540 @@
+package httptransport_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"pep-po-tool/internal/domain"
+	"pep-po-tool/internal/service"
+	httptransport "pep-po-tool/internal/transport/http"
+	"pep-po-tool/internal/transport/http/handler"
+)
+
+// --- Thread-safe in-memory repository stub implementing service ports & transaction semantics ---
+
+type memStore struct {
+	mu      sync.Mutex
+	seq     int
+	users   map[string]domain.User
+	pos     map[string]domain.PurchaseOrder
+	history map[string][]domain.ActionHistory
+}
+
+func newMemStore() *memStore {
+	return &memStore{
+		users:   make(map[string]domain.User),
+		pos:     make(map[string]domain.PurchaseOrder),
+		history: make(map[string][]domain.ActionHistory),
+	}
+}
+
+func (s *memStore) nextID(prefix string) string {
+	s.seq++
+	return fmt.Sprintf("%s-%d", prefix, s.seq)
+}
+
+func (s *memStore) FindByUsernameOrEmail(_ context.Context, login string) (*domain.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	norm := strings.ToLower(strings.TrimSpace(login))
+	for _, u := range s.users {
+		if strings.ToLower(u.Username) == norm || strings.ToLower(u.Email) == norm {
+			cp := u
+			return &cp, nil
+		}
+	}
+	return nil, domain.ErrNotFound
+}
+
+func (s *memStore) FindByID(_ context.Context, id string) (*domain.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[id]
+	if !ok {
+		return nil, domain.ErrNotFound
+	}
+	cp := u
+	return &cp, nil
+}
+
+func (s *memStore) Upsert(_ context.Context, user domain.User) (*domain.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if user.ID == "" {
+		user.ID = s.nextID("usr")
+	}
+	user.CreatedAt = time.Now().UTC()
+	s.users[user.ID] = user
+	cp := user
+	return &cp, nil
+}
+
+func (s *memStore) clonePO(po domain.PurchaseOrder) domain.PurchaseOrder {
+	cp := po
+	cp.LineItems = append([]domain.LineItem(nil), po.LineItems...)
+	return cp
+}
+
+type memTxRunner struct {
+	store *memStore
+}
+
+func (r *memTxRunner) RunInTx(ctx context.Context, fn func(ctx context.Context, repos service.TxRepos) error) error {
+	r.store.mu.Lock()
+	// Snapshot for rollback on error
+	poSnap := make(map[string]domain.PurchaseOrder, len(r.store.pos))
+	for k, v := range r.store.pos {
+		poSnap[k] = r.store.clonePO(v)
+	}
+	histSnap := make(map[string][]domain.ActionHistory, len(r.store.history))
+	for k, v := range r.store.history {
+		histSnap[k] = append([]domain.ActionHistory(nil), v...)
+	}
+	r.store.mu.Unlock()
+
+	txRepo := &memRepoAdapter{store: r.store}
+	err := fn(ctx, service.TxRepos{POs: txRepo, History: txRepo})
+	if err != nil {
+		r.store.mu.Lock()
+		r.store.pos = poSnap
+		r.store.history = histSnap
+		r.store.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+type memRepoAdapter struct {
+	store *memStore
+}
+
+func (a *memRepoAdapter) Create(_ context.Context, po *domain.PurchaseOrder) (*domain.PurchaseOrder, error) {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	if po.PONumber != nil {
+		norm := strings.ToUpper(strings.TrimSpace(*po.PONumber))
+		for _, existing := range a.store.pos {
+			if existing.PONumber != nil && strings.ToUpper(strings.TrimSpace(*existing.PONumber)) == norm {
+				return nil, domain.ErrDuplicatePO
+			}
+		}
+	}
+	po.ID = a.store.nextID("po")
+	now := time.Now().UTC()
+	po.CreatedAt = now
+	po.UpdatedAt = now
+	a.store.pos[po.ID] = a.store.clonePO(*po)
+	cp := a.store.clonePO(*po)
+	return &cp, nil
+}
+
+func (a *memRepoAdapter) Update(_ context.Context, po *domain.PurchaseOrder) (*domain.PurchaseOrder, error) {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	if _, ok := a.store.pos[po.ID]; !ok {
+		return nil, domain.ErrNotFound
+	}
+	if po.PONumber != nil {
+		norm := strings.ToUpper(strings.TrimSpace(*po.PONumber))
+		for _, existing := range a.store.pos {
+			if existing.ID != po.ID && existing.PONumber != nil && strings.ToUpper(strings.TrimSpace(*existing.PONumber)) == norm {
+				return nil, domain.ErrDuplicatePO
+			}
+		}
+	}
+	po.UpdatedAt = time.Now().UTC()
+	a.store.pos[po.ID] = a.store.clonePO(*po)
+	cp := a.store.clonePO(*po)
+	return &cp, nil
+}
+
+func (a *memRepoAdapter) ReplaceLineItems(_ context.Context, poID string, items []domain.LineItem) error {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	po, ok := a.store.pos[poID]
+	if !ok {
+		return domain.ErrNotFound
+	}
+	cpItems := append([]domain.LineItem(nil), items...)
+	for i := range cpItems {
+		cpItems[i].POID = poID
+		cpItems[i].LineOrder = i + 1
+	}
+	po.LineItems = cpItems
+	a.store.pos[poID] = po
+	return nil
+}
+
+func (a *memRepoAdapter) GetByID(_ context.Context, id string) (*domain.PurchaseOrder, error) {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	po, ok := a.store.pos[id]
+	if !ok {
+		return nil, domain.ErrNotFound
+	}
+	cp := a.store.clonePO(po)
+	return &cp, nil
+}
+
+func (a *memRepoAdapter) GetByIDForUpdate(ctx context.Context, id string) (*domain.PurchaseOrder, error) {
+	return a.GetByID(ctx, id)
+}
+
+func (a *memRepoAdapter) ListVisible(_ context.Context, user domain.AuthUser, scope string) ([]domain.PurchaseOrder, error) {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	var out []domain.PurchaseOrder
+	for _, po := range a.store.pos {
+		switch scope {
+		case "my":
+			if user.IsCreator && po.CreatedBy == user.ID {
+				out = append(out, a.store.clonePO(po))
+			}
+		case "queue":
+			if user.IsApprover && po.Status == domain.StatusSubmitted {
+				out = append(out, a.store.clonePO(po))
+			}
+		default:
+			if (user.IsCreator && po.CreatedBy == user.ID) || (user.IsApprover && po.Status != domain.StatusDraft) {
+				out = append(out, a.store.clonePO(po))
+			}
+		}
+	}
+	if out == nil {
+		out = []domain.PurchaseOrder{}
+	}
+	return out, nil
+}
+
+func (a *memRepoAdapter) ExistsPONumber(_ context.Context, poNumber string, excludePOID string) (bool, error) {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	norm := strings.ToUpper(strings.TrimSpace(poNumber))
+	for _, po := range a.store.pos {
+		if po.ID == excludePOID || po.PONumber == nil {
+			continue
+		}
+		if strings.ToUpper(strings.TrimSpace(*po.PONumber)) == norm {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (a *memRepoAdapter) TransitionToSubmitted(_ context.Context, poID, creatorID string, totalsMatch bool, calculatedTotalPaise *int64, warning string) (bool, error) {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	po, ok := a.store.pos[poID]
+	if !ok || po.CreatedBy != creatorID || (po.Status != domain.StatusDraft && po.Status != domain.StatusRejected) {
+		return false, nil
+	}
+	po.Status = domain.StatusSubmitted
+	po.TotalsMatch = totalsMatch
+	po.CalculatedTotalPaise = calculatedTotalPaise
+	po.ExtractionWarning = warning
+	po.UpdatedAt = time.Now().UTC()
+	a.store.pos[poID] = po
+	return true, nil
+}
+
+func (a *memRepoAdapter) TransitionDecision(_ context.Context, poID, approverID string, targetStatus domain.POStatus) (bool, error) {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	po, ok := a.store.pos[poID]
+	if !ok || po.Status != domain.StatusSubmitted || po.CreatedBy == approverID {
+		return false, nil
+	}
+	po.Status = targetStatus
+	po.UpdatedAt = time.Now().UTC()
+	a.store.pos[poID] = po
+	return true, nil
+}
+
+func (a *memRepoAdapter) Append(_ context.Context, entry domain.ActionHistory) (*domain.ActionHistory, error) {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	entry.ID = a.store.nextID("hist")
+	entry.CreatedAt = time.Now().UTC()
+	a.store.history[entry.POID] = append(a.store.history[entry.POID], entry)
+	cp := entry
+	return &cp, nil
+}
+
+func (a *memRepoAdapter) ListByPOID(_ context.Context, poID string) ([]domain.ActionHistory, error) {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	h := append([]domain.ActionHistory(nil), a.store.history[poID]...)
+	if h == nil {
+		h = []domain.ActionHistory{}
+	}
+	return h, nil
+}
+
+// --- Test Harness ---
+
+func setupTestServer(t *testing.T) (http.Handler, *memStore) {
+	t.Helper()
+	store := newMemStore()
+	repo := &memRepoAdapter{store: store}
+	tx := &memTxRunner{store: store}
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+
+	authSvc, err := service.NewAuthService(store, "test-secret-key-32-bytes-minimum")
+	if err != nil {
+		t.Fatalf("NewAuthService: %v", err)
+	}
+	poSvc := service.NewPOService(repo, repo, tx)
+
+	seed := func(username string, isCreator, isApprover bool) {
+		hash, err := service.HashPassword("Pass@123")
+		if err != nil {
+			t.Fatalf("HashPassword: %v", err)
+		}
+		_, _ = store.Upsert(context.Background(), domain.User{
+			Username:     username,
+			Email:        username + "@pepbrands.local",
+			PasswordHash: hash,
+			IsCreator:    isCreator,
+			IsApprover:   isApprover,
+		})
+	}
+	seed("creator1", true, false)
+	seed("creator2", true, false)
+	seed("approver1", false, true)
+	seed("lead1", true, true)
+
+	router := httptransport.NewRouter(
+		logger,
+		authSvc,
+		handler.NewHealthHandler(nil, logger),
+		handler.NewAuthHandler(authSvc, false, logger),
+		handler.NewPOHandler(poSvc, logger),
+	)
+	return router, store
+}
+
+func loginCookie(t *testing.T, h http.Handler, username, password string) *http.Cookie {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"login": username, "password": password})
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login %s failed: status=%d body=%s", username, rec.Code, rec.Body.String())
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "pep_session" {
+			return c
+		}
+	}
+	t.Fatalf("pep_session cookie missing for %s", username)
+	return nil
+}
+
+func doReq(h http.Handler, method, path string, cookie *http.Cookie, payload any) *httptest.ResponseRecorder {
+	var body io.Reader
+	if payload != nil {
+		b, _ := json.Marshal(payload)
+		body = bytes.NewReader(b)
+	}
+	req := httptest.NewRequest(method, path, body)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestRBACAndWorkflowRules(t *testing.T) {
+	h, _ := setupTestServer(t)
+
+	// Rule 1: Unauthenticated requests refused with 401
+	if rec := doReq(h, http.MethodGet, "/api/pos", nil, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 unauthenticated GET /api/pos, got %d", rec.Code)
+	}
+	if rec := doReq(h, http.MethodGet, "/api/auth/me", nil, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 unauthenticated GET /api/auth/me, got %d", rec.Code)
+	}
+
+	c1 := loginCookie(t, h, "creator1", "Pass@123")
+	c2 := loginCookie(t, h, "creator2", "Pass@123")
+	a1 := loginCookie(t, h, "approver1", "Pass@123")
+	l1 := loginCookie(t, h, "lead1", "Pass@123")
+
+	// Approver-only cannot create a PO (403)
+	validPO := map[string]any{
+		"po_number":            "PO-2026-001",
+		"po_date":              "2026-11-15",
+		"vendor_name":          "ABC Industries",
+		"document_total_paise": 6000000,
+		"line_items": []map[string]any{
+			{"sku": "MC-001", "description": "Body Wash", "quantity": 500, "unit_price_paise": 12000, "line_total_paise": 6000000},
+		},
+	}
+	if rec := doReq(h, http.MethodPost, "/api/pos", a1, validPO); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for approver1 creating PO, got %d", rec.Code)
+	}
+
+	// Creator1 creates a DRAFT PO
+	createRec := doReq(h, http.MethodPost, "/api/pos", c1, validPO)
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 creating PO, got %d: %s", createRec.Code, createRec.Body.String())
+	}
+	var createResp struct {
+		PurchaseOrder domain.PurchaseOrder `json:"purchase_order"`
+	}
+	_ = json.Unmarshal(createRec.Body.Bytes(), &createResp)
+	poID := createResp.PurchaseOrder.ID
+
+	// Rule 4: Creator2 cannot see, open, edit, or submit Creator1's PO (404)
+	if rec := doReq(h, http.MethodGet, "/api/pos/"+poID, c2, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for creator2 opening creator1 PO, got %d", rec.Code)
+	}
+	if rec := doReq(h, http.MethodPut, "/api/pos/"+poID, c2, validPO); rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for creator2 editing creator1 PO, got %d", rec.Code)
+	}
+	if rec := doReq(h, http.MethodPost, "/api/pos/"+poID+"/submit", c2, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for creator2 submitting creator1 PO, got %d", rec.Code)
+	}
+
+	// Duplicate PO number across creators rejected without revealing creator1's PO
+	dupRec := doReq(h, http.MethodPost, "/api/pos", c2, validPO)
+	if dupRec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for duplicate PO number, got %d", dupRec.Code)
+	}
+	if strings.Contains(dupRec.Body.String(), "creator1") || strings.Contains(dupRec.Body.String(), "ABC Industries") {
+		t.Fatalf("duplicate PO response leaked existing PO info: %s", dupRec.Body.String())
+	}
+
+	// Rule 5: Approver1 cannot approve a DRAFT PO (409)
+	if rec := doReq(h, http.MethodPost, "/api/pos/"+poID+"/approve", a1, map[string]string{}); rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 approving DRAFT PO, got %d", rec.Code)
+	}
+
+	// Creator1 submits PO -> SUBMITTED
+	if rec := doReq(h, http.MethodPost, "/api/pos/"+poID+"/submit", c1, nil); rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 submitting PO, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Rule 2: Creator1 cannot approve or reject (403)
+	if rec := doReq(h, http.MethodPost, "/api/pos/"+poID+"/approve", c1, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for creator1 approving, got %d", rec.Code)
+	}
+
+	// Rule 4: Creator1 cannot edit SUBMITTED PO (409)
+	if rec := doReq(h, http.MethodPut, "/api/pos/"+poID, c1, validPO); rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 editing SUBMITTED PO, got %d", rec.Code)
+	}
+
+	// Rule 6: Reject with empty reason fails (400)
+	if rec := doReq(h, http.MethodPost, "/api/pos/"+poID+"/reject", a1, map[string]string{"reason": "   "}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 rejecting with blank reason, got %d", rec.Code)
+	}
+
+	// Approver1 rejects with valid reason -> REJECTED
+	if rec := doReq(h, http.MethodPost, "/api/pos/"+poID+"/reject", a1, map[string]string{"reason": "Unit rate mismatch"}); rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 rejecting PO, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Creator1 edits REJECTED PO and resubmits -> SUBMITTED
+	if rec := doReq(h, http.MethodPut, "/api/pos/"+poID, c1, validPO); rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 editing REJECTED PO, got %d", rec.Code)
+	}
+	if rec := doReq(h, http.MethodPost, "/api/pos/"+poID+"/submit", c1, nil); rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 resubmitting PO, got %d", rec.Code)
+	}
+
+	// Approver1 approves -> APPROVED
+	if rec := doReq(h, http.MethodPost, "/api/pos/"+poID+"/approve", a1, nil); rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 approving PO, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Rule 5: Second approve fails with 409; editing APPROVED fails with 409
+	if rec := doReq(h, http.MethodPost, "/api/pos/"+poID+"/approve", a1, nil); rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on second approve, got %d", rec.Code)
+	}
+	if rec := doReq(h, http.MethodPut, "/api/pos/"+poID, c1, validPO); rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 editing APPROVED PO, got %d", rec.Code)
+	}
+
+	// Verify append-only action history recorded all 5 transitions
+	getRec := doReq(h, http.MethodGet, "/api/pos/"+poID, c1, nil)
+	var getResp struct {
+		PurchaseOrder domain.PurchaseOrder `json:"purchase_order"`
+	}
+	_ = json.Unmarshal(getRec.Body.Bytes(), &getResp)
+	if len(getResp.PurchaseOrder.ActionHistory) != 5 {
+		t.Fatalf("expected 5 action history entries (CREATED, SUBMITTED, REJECTED, RESUBMITTED, APPROVED), got %d", len(getResp.PurchaseOrder.ActionHistory))
+	}
+
+	// Rule 3: lead1 (Creator + Approver) creates and submits own PO -> cannot approve or reject own PO (403)
+	leadPO := map[string]any{
+		"po_number":            "PO-2026-002",
+		"po_date":              "2026-11-16",
+		"vendor_name":          "Lead Vendor",
+		"document_total_paise": 10000,
+		"line_items": []map[string]any{
+			{"sku": "SK-1", "description": "Item", "quantity": 1, "unit_price_paise": 10000, "line_total_paise": 10000},
+		},
+	}
+	lCreate := doReq(h, http.MethodPost, "/api/pos", l1, leadPO)
+	if lCreate.Code != http.StatusCreated {
+		t.Fatalf("lead1 create failed: %d", lCreate.Code)
+	}
+	var lResp struct {
+		PurchaseOrder domain.PurchaseOrder `json:"purchase_order"`
+	}
+	_ = json.Unmarshal(lCreate.Body.Bytes(), &lResp)
+	leadPOID := lResp.PurchaseOrder.ID
+
+	if rec := doReq(h, http.MethodPost, "/api/pos/"+leadPOID+"/submit", l1, nil); rec.Code != http.StatusOK {
+		t.Fatalf("lead1 submit failed: %d", rec.Code)
+	}
+	if rec := doReq(h, http.MethodPost, "/api/pos/"+leadPOID+"/approve", l1, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when lead1 tries to self-approve, got %d", rec.Code)
+	}
+	if rec := doReq(h, http.MethodPost, "/api/pos/"+leadPOID+"/reject", l1, map[string]string{"reason": "nope"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when lead1 tries to self-reject, got %d", rec.Code)
+	}
+
+	// Concurrent double-approve by approver1: exactly 1 succeeds (200), 1 fails (409)
+	var wg sync.WaitGroup
+	codes := make(chan int, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rec := doReq(h, http.MethodPost, "/api/pos/"+leadPOID+"/approve", a1, nil)
+			codes <- rec.Code
+		}()
+	}
+	wg.Wait()
+	close(codes)
+
+	okCount, conflictCount := 0, 0
+	for c := range codes {
+		if c == http.StatusOK {
+			okCount++
+		} else if c == http.StatusConflict {
+			conflictCount++
+		}
+	}
+	if okCount != 1 || conflictCount != 1 {
+		t.Fatalf("expected 1x 200 and 1x 409 on concurrent approve, got ok=%d conflict=%d", okCount, conflictCount)
+	}
+}
