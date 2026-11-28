@@ -3,6 +3,8 @@
     user: null,
     activeTab: "my",
     pos: [],
+    searchQuery: "",
+    statusFilter: "",
     currentPO: null,
     isNewDraft: false,
   };
@@ -15,12 +17,20 @@
     viewDashboard: document.getElementById("view-dashboard"),
     viewDetail: document.getElementById("view-detail"),
     loginForm: document.getElementById("login-form"),
+    loginPassword: document.getElementById("login-password"),
+    btnTogglePassword: document.getElementById("btn-toggle-password"),
+    btnLoginSubmit: document.getElementById("btn-login-submit"),
     loginError: document.getElementById("login-error"),
+    dashboardKPIs: document.getElementById("dashboard-kpis"),
     dashboardTabs: document.getElementById("dashboard-tabs"),
-    creatorActions: document.getElementById("creator-actions"),
+    creatorDropzone: document.getElementById("creator-dropzone"),
+    uploadBtnLabel: document.getElementById("upload-btn-label"),
+    searchPOs: document.getElementById("search-pos"),
+    filterStatus: document.getElementById("filter-status"),
     poTableBody: document.getElementById("po-table-body"),
     poEmptyState: document.getElementById("po-empty-state"),
     detailBadges: document.getElementById("detail-header-badges"),
+    detailStepper: document.getElementById("detail-stepper"),
     detailAlerts: document.getElementById("detail-alerts"),
     detailLockNote: document.getElementById("detail-lock-note"),
     fieldPONumber: document.getElementById("field-po-number"),
@@ -33,6 +43,7 @@
     lineItemsBody: document.getElementById("line-items-body"),
     btnAddLine: document.getElementById("btn-add-line"),
     detailCreatorBar: document.getElementById("detail-creator-bar"),
+    detailSelfApproveNote: document.getElementById("detail-self-approve-note"),
     btnSaveDraft: document.getElementById("btn-save-draft"),
     btnSubmitPO: document.getElementById("btn-submit-po"),
     detailApproverBar: document.getElementById("detail-approver-bar"),
@@ -104,11 +115,11 @@
       success: "bg-emerald-50 border-emerald-200 text-emerald-800",
       error: "bg-rose-50 border-rose-200 text-rose-800",
     };
-    els.toast.className = `mb-4 p-3 rounded-lg border text-sm ${styles[kind] || styles.info}`;
+    els.toast.className = `mb-4 p-3.5 rounded-xl border text-sm font-medium shadow-sm ${styles[kind] || styles.info}`;
     els.toast.textContent = msg;
     els.toast.classList.remove("hidden");
     clearTimeout(showToast._t);
-    showToast._t = setTimeout(() => els.toast.classList.add("hidden"), 5000);
+    showToast._t = setTimeout(() => els.toast.classList.add("hidden"), 5500);
   }
 
   async function apiFetch(url, options = {}, retried = false) {
@@ -140,7 +151,7 @@
       REJECTED: "bg-rose-50 text-rose-800 border-rose-300",
     };
     const cls = map[status] || map.DRAFT;
-    return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${cls}">${escapeHTML(status)}</span>`;
+    return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${cls}">${escapeHTML(status)}</span>`;
   }
 
   function setLoggedOut() {
@@ -154,12 +165,12 @@
 
   function setLoggedIn(user) {
     state.user = user;
-    const roles = [];
-    if (user.is_creator) roles.push("Creator");
-    if (user.is_approver) roles.push("Approver");
+    const rolePills = [];
+    if (user.is_creator) rolePills.push(`<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold">Creator</span>`);
+    if (user.is_approver) rolePills.push(`<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold">Approver</span>`);
     els.userBadge.innerHTML = `
-      <div class="text-sm font-semibold text-slate-900">${escapeHTML(user.username)}</div>
-      <div class="text-xs text-slate-500">${escapeHTML(roles.join(" + "))}</div>
+      <div class="text-xs font-bold text-slate-900">${escapeHTML(user.username)}</div>
+      <div class="flex items-center justify-end gap-1 mt-0.5">${rolePills.join("")}</div>
     `;
     els.topbar.classList.remove("hidden");
     els.viewLogin.classList.add("hidden");
@@ -182,14 +193,14 @@
 
     const tabs = [];
     if (state.user.is_creator) tabs.push({ id: "my", label: "My POs" });
-    if (state.user.is_approver) tabs.push({ id: "queue", label: "Approval Queue (Submitted)" });
-    if (state.user.is_approver) tabs.push({ id: "all", label: "All Visible POs" });
+    if (state.user.is_approver) tabs.push({ id: "queue", label: "Approval Queue" });
+    if (state.user.is_approver) tabs.push({ id: "all", label: "All Visible" });
 
     els.dashboardTabs.innerHTML = tabs
       .map((t) => {
         const active = state.activeTab === t.id;
-        return `<button data-tab="${t.id}" class="tab-btn px-3 py-1.5 text-sm font-medium rounded-md ${
-          active ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
+        return `<button data-tab="${t.id}" class="tab-btn px-3.5 py-1.5 text-xs font-semibold rounded-lg transition ${
+          active ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
         }">${escapeHTML(t.label)}</button>`;
       })
       .join("");
@@ -201,53 +212,89 @@
       });
     });
 
-    if (state.user.is_creator) {
-      els.creatorActions.classList.remove("hidden");
-    } else {
-      els.creatorActions.classList.add("hidden");
-    }
+    els.creatorDropzone.classList.toggle("hidden", !state.user.is_creator);
 
     const scope = state.activeTab === "all" ? "" : state.activeTab;
     try {
       const data = await apiFetch(`/api/pos${scope ? `?scope=${encodeURIComponent(scope)}` : ""}`);
       state.pos = data.purchase_orders || [];
+      renderKPIs();
       renderPOTable();
     } catch (err) {
       showToast(err.message, "error");
     }
   }
 
+  function renderKPIs() {
+    const total = state.pos.length;
+    const actionNeeded = state.pos.filter((p) => p.status === "DRAFT" || p.status === "REJECTED").length;
+    const pending = state.pos.filter((p) => p.status === "SUBMITTED").length;
+    const approvedSum = state.pos
+      .filter((p) => p.status === "APPROVED" && p.document_total_paise)
+      .reduce((acc, p) => acc + p.document_total_paise, 0);
+
+    const cards = [
+      { label: "Visible POs", value: String(total), sub: "In current view", tone: "text-slate-900" },
+      { label: "Draft / Rejected", value: String(actionNeeded), sub: "Editable by creator", tone: "text-rose-700" },
+      { label: "Awaiting Decision", value: String(pending), sub: "In approval queue", tone: "text-amber-700" },
+      { label: "Approved Value", value: formatPaiseINR(approvedSum), sub: "Locked & verified", tone: "text-emerald-700" },
+    ];
+
+    els.dashboardKPIs.innerHTML = cards
+      .map(
+        (c) => `
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+        <div class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">${escapeHTML(c.label)}</div>
+        <div class="text-xl font-bold mt-1 ${c.tone} font-mono">${escapeHTML(c.value)}</div>
+        <div class="text-[11px] text-slate-400 mt-0.5">${escapeHTML(c.sub)}</div>
+      </div>`
+      )
+      .join("");
+  }
+
   function renderPOTable() {
-    if (state.pos.length === 0) {
+    const q = state.searchQuery.trim().toLowerCase();
+    const st = state.statusFilter;
+    const filtered = state.pos.filter((po) => {
+      if (st && po.status !== st) return false;
+      if (!q) return true;
+      const hay = [po.po_number, po.vendor_name, po.created_by_username, po.pdf_filename]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+
+    if (filtered.length === 0) {
       els.poTableBody.innerHTML = "";
       els.poEmptyState.classList.remove("hidden");
       return;
     }
     els.poEmptyState.classList.add("hidden");
-    els.poTableBody.innerHTML = state.pos
+    els.poTableBody.innerHTML = filtered
       .map((po) => {
         const ownNote =
           state.user.is_approver && po.created_by === state.user.id && po.status === "SUBMITTED"
-            ? `<span class="block text-[11px] text-slate-400">Own PO (cannot self-approve)</span>`
+            ? `<span class="block text-[10px] text-amber-700 font-medium">Own PO (locked from self-approve)</span>`
             : "";
         return `
-        <tr class="hover:bg-slate-50">
-          <td class="px-4 py-3 font-medium text-slate-900">${escapeHTML(po.po_number || "(Draft — unset)")}</td>
-          <td class="px-4 py-3 text-slate-600">${escapeHTML(formatDateDDMMYYYY(po.po_date))}</td>
+        <tr class="hover:bg-slate-50/80 transition cursor-pointer po-row" data-open-id="${escapeHTML(po.id)}">
+          <td class="px-4 py-3 font-semibold text-slate-900">${escapeHTML(po.po_number || "(Draft — unset)")}</td>
+          <td class="px-4 py-3 text-slate-600 font-mono text-xs">${escapeHTML(formatDateDDMMYYYY(po.po_date))}</td>
           <td class="px-4 py-3 text-slate-700">${escapeHTML(po.vendor_name || "—")}</td>
           <td class="px-4 py-3 text-slate-600">${escapeHTML(po.created_by_username || po.created_by)}${ownNote}</td>
-          <td class="px-4 py-3 text-right font-mono">${escapeHTML(formatPaiseINR(po.document_total_paise))}</td>
-          <td class="px-4 py-3"><span class="px-2 py-0.5 text-xs rounded bg-slate-100 text-slate-700">${escapeHTML(po.extraction_method)}</span></td>
+          <td class="px-4 py-3 text-right font-mono font-semibold text-slate-900">${escapeHTML(formatPaiseINR(po.document_total_paise))}</td>
+          <td class="px-4 py-3"><span class="px-2 py-0.5 text-[11px] font-medium rounded-md bg-slate-100 text-slate-700">${escapeHTML(po.extraction_method)}</span></td>
           <td class="px-4 py-3">${statusBadgeHTML(po.status)}</td>
           <td class="px-4 py-3 text-right">
-            <button data-open-id="${escapeHTML(po.id)}" class="open-po-btn px-3 py-1 text-xs font-medium rounded-md border border-slate-300 bg-white hover:bg-slate-100">Open</button>
+            <button data-open-id="${escapeHTML(po.id)}" class="open-po-btn px-3 py-1 text-xs font-semibold rounded-lg border border-slate-300 bg-white hover:bg-slate-900 hover:text-white transition">Review</button>
           </td>
         </tr>`;
       })
       .join("");
 
-    els.poTableBody.querySelectorAll(".open-po-btn").forEach((btn) => {
-      btn.addEventListener("click", () => openPODetail(btn.dataset.openId));
+    els.poTableBody.querySelectorAll(".po-row").forEach((row) => {
+      row.addEventListener("click", () => openPODetail(row.dataset.openId));
     });
   }
 
@@ -288,18 +335,58 @@
     renderDetailView();
   }
 
+  function renderStepper(status) {
+    const steps =
+      status === "REJECTED"
+        ? [
+            { id: "DRAFT", label: "Draft Created" },
+            { id: "SUBMITTED", label: "Submitted" },
+            { id: "REJECTED", label: "Rejected (Creator Fixes)" },
+            { id: "APPROVED", label: "Approved" },
+          ]
+        : [
+            { id: "DRAFT", label: "1. Draft & Checks" },
+            { id: "SUBMITTED", label: "2. Finance Review" },
+            { id: "APPROVED", label: "3. Approved (Final)" },
+          ];
+    const order = steps.map((s) => s.id);
+    const activeIdx = Math.max(0, order.indexOf(status));
+
+    els.detailStepper.innerHTML = `
+      <div class="flex flex-wrap items-center gap-3 sm:gap-6">
+        ${steps
+          .map((step, i) => {
+            const done = i < activeIdx || (status === "APPROVED" && step.id === "APPROVED");
+            const current = i === activeIdx;
+            let badgeCls = "bg-slate-100 text-slate-500 border-slate-200";
+            if (current && status === "REJECTED") badgeCls = "bg-rose-600 text-white border-rose-600";
+            else if (done || current) badgeCls = "bg-slate-900 text-white border-slate-900";
+            return `
+              <div class="flex items-center gap-2 text-xs">
+                <span class="w-5 h-5 rounded-full border flex items-center justify-center font-bold text-[10px] ${badgeCls}">${done && !current ? "✓" : i + 1}</span>
+                <span class="${current ? "font-bold text-slate-900" : "font-medium text-slate-500"}">${escapeHTML(step.label)}</span>
+              </div>
+              ${i < steps.length - 1 ? `<span class="hidden sm:inline text-slate-300">&rarr;</span>` : ""}
+            `;
+          })
+          .join("")}
+      </div>
+    `;
+  }
+
   function renderDetailView(overrideIssues = null) {
     const po = state.currentPO;
     els.viewDashboard.classList.add("hidden");
     els.viewDetail.classList.remove("hidden");
 
     const canEdit = po.can_edit;
+    renderStepper(po.status);
 
     els.detailBadges.innerHTML = `
       ${statusBadgeHTML(po.status)}
-      <span class="px-2.5 py-0.5 text-xs rounded-full bg-slate-100 text-slate-700 border border-slate-200">Source: ${escapeHTML(po.extraction_method)}</span>
+      <span class="px-2.5 py-0.5 text-xs font-medium rounded-full bg-slate-100 text-slate-700 border border-slate-200">Source: ${escapeHTML(po.extraction_method)}</span>
     `;
-    els.detailLockNote.textContent = canEdit ? "Editable (Draft/Rejected)" : "Locked (Read-only)";
+    els.detailLockNote.textContent = canEdit ? "Editable (Draft / Rejected)" : "Read-only (Locked)";
 
     els.fieldPONumber.value = po.po_number || "";
     els.fieldPODate.value = po.po_date || "";
@@ -321,17 +408,21 @@
     renderAlerts(issues, warnings, po.extraction_warning);
     highlightErrorFields(issues);
 
-    // Creator & Approver action bars
     els.detailCreatorBar.classList.toggle("hidden", !canEdit);
     els.btnSubmitPO.textContent = po.status === "REJECTED" ? "Resubmit for Approval" : "Submit for Approval";
     els.btnSubmitPO.classList.toggle("hidden", state.isNewDraft);
+
+    const showSelfApproveNote = Boolean(
+      state.user?.is_approver && po.created_by === state.user.id && po.status === "SUBMITTED"
+    );
+    els.detailSelfApproveNote.classList.toggle("hidden", !showSelfApproveNote);
 
     const showApproverBar = Boolean(po.can_approve || po.can_reject);
     els.detailApproverBar.classList.toggle("hidden", !showApproverBar);
     els.fieldDecisionRemark.value = "";
 
-    // PDF panel
-    els.pdfFilenameLabel.textContent = po.pdf_filename && po.pdf_filename !== "manual-entry" ? `File: ${po.pdf_filename}` : "Manual entry (no PDF attached yet)";
+    els.pdfFilenameLabel.textContent =
+      po.pdf_filename && po.pdf_filename !== "manual-entry" ? `File: ${po.pdf_filename}` : "Manual entry (no PDF attached yet)";
     if (po.pdf_signed_url) {
       els.linkOpenPDF.href = po.pdf_signed_url;
       els.linkOpenPDF.classList.remove("hidden");
@@ -346,22 +437,23 @@
     }
     els.pdfAttachWrap.classList.toggle("hidden", !canEdit || state.isNewDraft);
 
-    // Action history
     const hist = po.action_history || [];
     if (hist.length === 0) {
-      els.actionHistoryList.innerHTML = `<li class="text-slate-400">No recorded actions yet. Save draft to start audit log.</li>`;
+      els.actionHistoryList.innerHTML = `<li class="text-slate-400">No recorded actions yet. Save draft to initialize audit log.</li>`;
     } else {
       els.actionHistoryList.innerHTML = hist
         .map((h) => {
-          const remarkHTML = h.remark ? `<div class="mt-1 p-2 rounded bg-slate-50 border border-slate-200 text-slate-700">${escapeHTML(h.remark)}</div>` : "";
+          const remarkHTML = h.remark
+            ? `<div class="mt-1.5 p-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-700">${escapeHTML(h.remark)}</div>`
+            : "";
           const trans = h.from_status ? `${escapeHTML(h.from_status)} → ${escapeHTML(h.to_status)}` : escapeHTML(h.to_status);
           return `
-          <li class="border-l-2 border-slate-300 pl-3 py-0.5">
+          <li class="relative border-l-2 border-slate-300 pl-3.5 py-0.5">
             <div class="flex items-center justify-between gap-2">
-              <span class="font-semibold text-slate-900">${escapeHTML(h.action)} <span class="font-normal text-slate-500">by ${escapeHTML(h.actor_username)}</span></span>
-              <span class="text-slate-400">${escapeHTML(formatTimestamp(h.created_at))}</span>
+              <span class="font-bold text-slate-900">${escapeHTML(h.action)} <span class="font-normal text-slate-500">by ${escapeHTML(h.actor_username)}</span></span>
+              <span class="text-[11px] font-mono text-slate-400">${escapeHTML(formatTimestamp(h.created_at))}</span>
             </div>
-            <div class="text-slate-500">${trans}</div>
+            <div class="text-[11px] text-slate-500 mt-0.5">${trans}</div>
             ${remarkHTML}
           </li>`;
         })
@@ -372,14 +464,14 @@
   function renderAlerts(errors, warnings, extractionWarning) {
     const parts = [];
     if (extractionWarning && !warnings.some((w) => w.message === extractionWarning)) {
-      parts.push(`<div class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">${escapeHTML(extractionWarning)}</div>`);
+      parts.push(`<div class="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium">${escapeHTML(extractionWarning)}</div>`);
     }
     for (const w of warnings) {
-      parts.push(`<div class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">${escapeHTML(w.message)}</div>`);
+      parts.push(`<div class="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium">${escapeHTML(w.message)}</div>`);
     }
     if (errors.length > 0) {
       const items = errors.map((e) => `<li>${escapeHTML(e.message)}</li>`).join("");
-      parts.push(`<div class="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs"><p class="font-semibold mb-1">Please fix before submitting:</p><ul class="list-disc pl-4 space-y-0.5">${items}</ul></div>`);
+      parts.push(`<div class="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs"><p class="font-bold mb-1">Action blocked — fix the following:</p><ul class="list-disc pl-4 space-y-0.5">${items}</ul></div>`);
     }
     els.detailAlerts.innerHTML = parts.join("");
   }
@@ -403,9 +495,17 @@
     }
   }
 
+  function rowMathBadge(item) {
+    const expected = Math.round((Number(item.quantity) || 0) * (Number(item.unit_price_paise) || 0));
+    const ok = item.quantity > 0 && item.unit_price_paise > 0 && Math.abs(expected - (Number(item.line_total_paise) || 0)) <= 100;
+    return ok
+      ? `<span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 font-bold" title="Qty × Unit Price matches">✓</span>`
+      : `<span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-100 text-rose-700 font-bold" title="Expected ${escapeHTML(formatPaiseINR(expected))}">!</span>`;
+  }
+
   function renderLineItems(items, canEdit) {
     if (items.length === 0) {
-      els.lineItemsBody.innerHTML = `<tr><td colspan="6" class="px-2 py-4 text-center text-slate-400">No line items. Click "+ Add Line Item" to add rows.</td></tr>`;
+      els.lineItemsBody.innerHTML = `<tr><td colspan="7" class="px-2 py-5 text-center text-slate-400">No line items. Click "+ Add Row" to add items.</td></tr>`;
       return;
     }
     els.lineItemsBody.innerHTML = items
@@ -413,12 +513,13 @@
         const dis = canEdit ? "" : "disabled";
         return `
         <tr>
-          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="sku" type="text" value="${escapeHTML(item.sku)}" ${dis} class="po-input li-input w-full rounded border border-slate-300 px-2 py-1" /></td>
-          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="description" type="text" value="${escapeHTML(item.description)}" ${dis} class="po-input li-input w-full rounded border border-slate-300 px-2 py-1" /></td>
-          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="quantity" type="number" step="any" value="${escapeHTML(item.quantity)}" ${dis} class="po-input li-input w-full rounded border border-slate-300 px-2 py-1 text-right font-mono" /></td>
-          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="unit_price_paise" type="text" value="${escapeHTML(paiseToInput(item.unit_price_paise))}" ${dis} class="po-input li-input w-full rounded border border-slate-300 px-2 py-1 text-right font-mono" /></td>
-          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="line_total_paise" type="text" value="${escapeHTML(paiseToInput(item.line_total_paise))}" ${dis} class="po-input li-input w-full rounded border border-slate-300 px-2 py-1 text-right font-mono" /></td>
-          <td class="px-1.5 py-1.5 text-center">${canEdit ? `<button data-remove-idx="${idx}" type="button" class="remove-li-btn text-rose-600 hover:text-rose-800 font-bold">&times;</button>` : ""}</td>
+          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="sku" type="text" value="${escapeHTML(item.sku)}" ${dis} class="po-input li-input w-full rounded-lg border border-slate-300 px-2 py-1" /></td>
+          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="description" type="text" value="${escapeHTML(item.description)}" ${dis} class="po-input li-input w-full rounded-lg border border-slate-300 px-2 py-1" /></td>
+          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="quantity" type="number" step="any" value="${escapeHTML(item.quantity)}" ${dis} class="po-input li-input w-full rounded-lg border border-slate-300 px-2 py-1 text-right font-mono" /></td>
+          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="unit_price_paise" type="text" value="${escapeHTML(paiseToInput(item.unit_price_paise))}" ${dis} class="po-input li-input w-full rounded-lg border border-slate-300 px-2 py-1 text-right font-mono" /></td>
+          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="line_total_paise" type="text" value="${escapeHTML(paiseToInput(item.line_total_paise))}" ${dis} class="po-input li-input w-full rounded-lg border border-slate-300 px-2 py-1 text-right font-mono" /></td>
+          <td class="px-1.5 py-1.5 text-center" data-check-idx="${idx}">${rowMathBadge(item)}</td>
+          <td class="px-1.5 py-1.5 text-center">${canEdit ? `<button data-remove-idx="${idx}" type="button" class="remove-li-btn text-rose-600 hover:text-rose-800 font-bold text-base">&times;</button>` : ""}</td>
         </tr>`;
       })
       .join("");
@@ -426,6 +527,11 @@
     els.lineItemsBody.querySelectorAll(".li-input").forEach((inp) => {
       inp.addEventListener("input", () => {
         syncLineItemsFromDOM();
+        const idx = Number(inp.dataset.idx);
+        const cell = els.lineItemsBody.querySelector(`[data-check-idx="${idx}"]`);
+        if (cell && state.currentPO.line_items[idx]) {
+          cell.innerHTML = rowMathBadge(state.currentPO.line_items[idx]);
+        }
         updateTotalsPreview();
       });
     });
@@ -465,15 +571,15 @@
     const docPaise = parseRupeesToPaise(els.fieldDocTotal.value);
     if (items.length === 0) {
       els.calcTotalDisplay.textContent = "—";
-      els.totalsMatchBadge.innerHTML = `<span class="text-amber-700 font-medium">Line items not checked</span>`;
+      els.totalsMatchBadge.innerHTML = `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">Line items not checked</span>`;
       return;
     }
     const calcSum = items.reduce((acc, it) => acc + (Number(it.line_total_paise) || 0), 0);
     els.calcTotalDisplay.textContent = formatPaiseINR(calcSum);
     if (docPaise !== null && !Number.isNaN(docPaise) && Math.abs(calcSum - docPaise) <= 100) {
-      els.totalsMatchBadge.innerHTML = `<span class="text-emerald-700 font-semibold">Totals Match</span>`;
+      els.totalsMatchBadge.innerHTML = `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">Totals Match ✓</span>`;
     } else {
-      els.totalsMatchBadge.innerHTML = `<span class="text-rose-700 font-semibold">Totals Mismatch</span>`;
+      els.totalsMatchBadge.innerHTML = `<span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold">Totals Mismatch !</span>`;
     }
   }
 
@@ -515,17 +621,47 @@
     showToast("Draft saved.", "success");
   }
 
+  async function uploadPDFFile(file) {
+    if (!file) return;
+    els.uploadBtnLabel.textContent = "Reading PDF...";
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      const data = await apiFetch("/api/pos/upload", { method: "POST", body: fd });
+      state.isNewDraft = false;
+      state.currentPO = data.purchase_order;
+      renderDetailView();
+      if (state.currentPO.extraction_method === "manual") {
+        showToast("PDF could not be read automatically — enter details manually beside the preview.", "info");
+      } else {
+        showToast("PDF extracted into Draft PO. Please review before submitting.", "success");
+      }
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      els.uploadBtnLabel.textContent = "Choose PDF";
+    }
+  }
+
   // Event bindings
+  els.btnTogglePassword.addEventListener("click", () => {
+    const isPwd = els.loginPassword.type === "password";
+    els.loginPassword.type = isPwd ? "text" : "password";
+    els.btnTogglePassword.textContent = isPwd ? "Hide" : "Show";
+  });
+
   els.loginForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     els.loginError.classList.add("hidden");
+    els.btnLoginSubmit.disabled = true;
+    els.btnLoginSubmit.textContent = "Signing in...";
     try {
       const data = await apiFetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           login: document.getElementById("login-username").value,
-          password: document.getElementById("login-password").value,
+          password: els.loginPassword.value,
         }),
       });
       els.loginForm.reset();
@@ -533,6 +669,9 @@
     } catch (err) {
       els.loginError.textContent = err.message;
       els.loginError.classList.remove("hidden");
+    } finally {
+      els.btnLoginSubmit.disabled = false;
+      els.btnLoginSubmit.textContent = "Sign in to Portal";
     }
   });
 
@@ -545,6 +684,15 @@
     try { await apiFetch("/api/auth/logout-all", { method: "POST" }); } catch {}
     setLoggedOut();
     showToast("All sessions revoked.", "info");
+  });
+
+  els.searchPOs.addEventListener("input", () => {
+    state.searchQuery = els.searchPOs.value;
+    renderPOTable();
+  });
+  els.filterStatus.addEventListener("change", () => {
+    state.statusFilter = els.filterStatus.value;
+    renderPOTable();
   });
 
   document.getElementById("btn-new-manual-po").addEventListener("click", openNewManualDraft);
@@ -641,18 +789,21 @@
   els.inputUploadPDF.addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file) return;
-    const fd = new FormData();
-    fd.append("file", file);
-    try {
-      const data = await apiFetch("/api/pos/upload", { method: "POST", body: fd });
-      state.isNewDraft = false;
-      state.currentPO = data.purchase_order;
-      renderDetailView();
-      showToast("PDF processed into draft PO.", "success");
-    } catch (err) {
-      showToast(err.message, "error");
-    }
+    await uploadPDFFile(file);
+  });
+
+  els.creatorDropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    els.creatorDropzone.classList.add("dropzone-active");
+  });
+  els.creatorDropzone.addEventListener("dragleave", () => {
+    els.creatorDropzone.classList.remove("dropzone-active");
+  });
+  els.creatorDropzone.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    els.creatorDropzone.classList.remove("dropzone-active");
+    const file = e.dataTransfer?.files?.[0];
+    await uploadPDFFile(file);
   });
 
   init();

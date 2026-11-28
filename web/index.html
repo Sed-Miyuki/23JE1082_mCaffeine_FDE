@@ -4,71 +4,134 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PEP Brands — Purchase Order Portal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen antialiased">
   <div id="app" class="min-h-screen flex flex-col">
-    <!-- Header -->
-    <header id="topbar" class="hidden bg-white border-b border-slate-200 sticky top-0 z-30">
+    <!-- Top Navigation Bar -->
+    <header id="topbar" class="hidden bg-white/95 backdrop-blur border-b border-slate-200 sticky top-0 z-30">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-3">
-          <div class="w-9 h-9 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-sm">PEP</div>
+          <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-slate-900 to-amber-900 text-white flex items-center justify-center font-bold text-sm shadow-sm tracking-wide">PEP</div>
           <div>
-            <h1 class="text-base font-semibold leading-tight">PEP Brands PO Portal</h1>
-            <p class="text-xs text-slate-500">mCaffeine &amp; HYPHEN • Enterprise Operations</p>
+            <div class="flex items-center gap-2">
+              <h1 class="text-base font-bold tracking-tight text-slate-900">Purchase Order Portal</h1>
+              <span class="hidden sm:inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">Live Controls</span>
+            </div>
+            <p class="text-xs text-slate-500">mCaffeine &amp; HYPHEN • Operations &amp; Finance</p>
           </div>
         </div>
-        <div class="flex items-center gap-3">
-          <div id="user-badge" class="text-right"></div>
-          <button id="btn-logout" class="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 bg-white hover:bg-slate-100">Sign out</button>
-          <button id="btn-logout-all" class="px-3 py-1.5 text-xs font-medium rounded-md border border-rose-200 text-rose-700 bg-rose-50 hover:bg-rose-100" title="Revoke all refresh tokens across devices">Revoke all sessions</button>
+        <div class="flex items-center gap-2.5">
+          <div id="user-badge" class="text-right mr-1"></div>
+          <button id="btn-logout" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 transition">Sign out</button>
+          <button id="btn-logout-all" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-rose-200 text-rose-700 bg-rose-50 hover:bg-rose-100 transition" title="Revoke all active refresh tokens across sessions">Revoke all</button>
         </div>
       </div>
     </header>
 
     <!-- Main Container -->
     <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
-      <div id="global-toast" class="hidden mb-4 p-3 rounded-lg border text-sm"></div>
+      <div id="global-toast" class="hidden mb-4 p-3.5 rounded-xl border text-sm font-medium shadow-sm"></div>
 
       <!-- Login View -->
-      <section id="view-login" class="max-w-md mx-auto mt-12 bg-white rounded-xl border border-slate-200 shadow-sm p-6">
-        <div class="mb-6">
-          <span class="inline-block px-2.5 py-0.5 text-xs font-semibold rounded-full bg-amber-100 text-amber-800 mb-2">PEP Brands Internal</span>
-          <h2 class="text-xl font-bold text-slate-900">Purchase Order Portal</h2>
-          <p class="text-sm text-slate-500 mt-1">Sign in with your Operations or Finance account.</p>
+      <section id="view-login" class="max-w-4xl mx-auto mt-6 sm:mt-14 grid grid-cols-1 md:grid-cols-12 bg-white rounded-2xl border border-slate-200 shadow-lg overflow-hidden">
+        <div class="md:col-span-6 bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950 text-white p-8 flex flex-col justify-between">
+          <div class="space-y-4">
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/30">PEP Brands • Internal Tool</span>
+            <h2 class="text-2xl font-bold leading-snug">Purchase Order Intake &amp; Finance Approval</h2>
+            <p class="text-sm text-slate-300 leading-relaxed">Replaces inbox spreadsheets and chat sign-offs with automated PDF extraction, server-side arithmetic checks, and tamper-proof approval controls.</p>
+          </div>
+          <div class="mt-8 space-y-3 text-xs text-slate-300 border-t border-white/10 pt-5">
+            <div class="flex items-center gap-2.5">
+              <span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 flex items-center justify-center font-bold">✓</span>
+              <span>Digital PDF extraction &amp; garbled-scan detection</span>
+            </div>
+            <div class="flex items-center gap-2.5">
+              <span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 flex items-center justify-center font-bold">✓</span>
+              <span>Line math, PO total &amp; duplicate PO enforcement</span>
+            </div>
+            <div class="flex items-center gap-2.5">
+              <span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 flex items-center justify-center font-bold">✓</span>
+              <span>No self-approval &amp; append-only audit trail</span>
+            </div>
+          </div>
         </div>
-        <form id="login-form" class="space-y-4">
-          <div>
-            <label for="login-username" class="block text-sm font-medium text-slate-700 mb-1">Username or Email</label>
-            <input id="login-username" name="login" type="text" required autocomplete="username" placeholder="e.g. creator1" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900" />
+
+        <div class="md:col-span-6 p-8 flex flex-col justify-center">
+          <div class="mb-6">
+            <h3 class="text-xl font-bold text-slate-900">Sign in</h3>
+            <p class="text-xs text-slate-500 mt-1">Internal access only — accounts are provisioned by Enterprise Engineering.</p>
           </div>
-          <div>
-            <label for="login-password" class="block text-sm font-medium text-slate-700 mb-1">Password</label>
-            <input id="login-password" name="password" type="password" required autocomplete="current-password" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900" />
+          <form id="login-form" class="space-y-4">
+            <div>
+              <label for="login-username" class="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">Username or Email</label>
+              <input id="login-username" name="login" type="text" required autocomplete="username" placeholder="creator1, approver1, or lead1" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-slate-900 transition" />
+            </div>
+            <div>
+              <label for="login-password" class="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">Password</label>
+              <div class="relative">
+                <input id="login-password" name="password" type="password" required autocomplete="current-password" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 pr-16 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-slate-900 transition" />
+                <button id="btn-toggle-password" type="button" class="absolute inset-y-0 right-2 px-2 text-xs font-medium text-slate-500 hover:text-slate-900">Show</button>
+              </div>
+            </div>
+            <div id="login-error" class="hidden text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3"></div>
+            <button id="btn-login-submit" type="submit" class="w-full py-2.5 px-4 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 shadow-sm transition">Sign in to Portal</button>
+          </form>
+          <div class="mt-6 pt-4 border-t border-slate-100 text-[11px] text-slate-500">
+            <span class="font-semibold text-slate-700">Provisioned roles:</span> <code>creator1</code>, <code>creator2</code>, <code>approver1</code>, <code>lead1</code>
           </div>
-          <div id="login-error" class="hidden text-sm text-rose-600 bg-rose-50 border border-rose-200 rounded-lg p-2.5"></div>
-          <button type="submit" class="w-full py-2.5 px-4 rounded-lg bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 transition">Sign in</button>
-        </form>
+        </div>
       </section>
 
       <!-- Dashboard View -->
       <section id="view-dashboard" class="hidden space-y-5">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-2 border-b border-slate-200 pb-1" id="dashboard-tabs"></div>
-          <div id="creator-actions" class="hidden flex flex-wrap items-center gap-2">
-            <label class="cursor-pointer inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800">
-              <span>Upload PO PDF</span>
-              <input id="input-upload-pdf" type="file" accept="application/pdf,.pdf" class="hidden" />
-            </label>
-            <button id="btn-new-manual-po" class="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-medium hover:bg-slate-100">+ New Manual PO</button>
+        <!-- Summary KPI Cards -->
+        <div id="dashboard-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3.5"></div>
+
+        <!-- Drag & Drop Upload Zone (Creators only) -->
+        <div id="creator-dropzone" class="hidden rounded-2xl border-2 border-dashed border-slate-300 bg-white hover:border-slate-900 hover:bg-slate-50/70 transition p-5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div class="flex items-start gap-3.5">
+              <div class="w-10 h-10 rounded-xl bg-amber-100 text-amber-900 flex items-center justify-center font-bold text-lg shrink-0">↑</div>
+              <div>
+                <h2 class="text-sm font-semibold text-slate-900">Drop a Purchase Order PDF here to auto-extract fields</h2>
+                <p class="text-xs text-slate-500 mt-0.5">Supports digital PDFs up to 5 MB. Scanned or garbled PDFs open directly for manual entry alongside the original file.</p>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <label class="cursor-pointer inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 shadow-sm transition">
+                <span id="upload-btn-label">Choose PDF</span>
+                <input id="input-upload-pdf" type="file" accept="application/pdf,.pdf" class="hidden" />
+              </label>
+              <button id="btn-new-manual-po" class="px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-100 transition">+ Manual PO</button>
+            </div>
           </div>
         </div>
 
-        <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <!-- Tabs & Search/Filter Toolbar -->
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-1.5 bg-slate-200/60 p-1 rounded-xl" id="dashboard-tabs"></div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input id="search-pos" type="search" placeholder="Search PO #, vendor, creator..." class="w-56 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900" />
+            <select id="filter-status" class="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900">
+              <option value="">All Statuses</option>
+              <option value="DRAFT">DRAFT</option>
+              <option value="SUBMITTED">SUBMITTED</option>
+              <option value="REJECTED">REJECTED</option>
+              <option value="APPROVED">APPROVED</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- PO Table -->
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div class="overflow-x-auto">
             <table class="w-full text-left text-sm">
-              <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+              <thead class="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
                   <th class="px-4 py-3">PO Number</th>
                   <th class="px-4 py-3">PO Date</th>
@@ -83,69 +146,79 @@
               <tbody id="po-table-body" class="divide-y divide-slate-100"></tbody>
             </table>
           </div>
-          <div id="po-empty-state" class="hidden p-8 text-center text-sm text-slate-500">No purchase orders found in this view.</div>
+          <div id="po-empty-state" class="hidden p-10 text-center text-sm text-slate-500">
+            No purchase orders match this view.
+          </div>
         </div>
       </section>
 
       <!-- PO Detail / Review View -->
       <section id="view-detail" class="hidden space-y-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <button id="btn-back-dashboard" class="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900">&larr; Back to POs</button>
+          <button id="btn-back-dashboard" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 transition">&larr; Back to Dashboard</button>
           <div id="detail-header-badges" class="flex flex-wrap items-center gap-2"></div>
         </div>
 
+        <!-- Lifecycle Progress Stepper -->
+        <div id="detail-stepper" class="bg-white rounded-2xl border border-slate-200 shadow-sm px-5 py-3.5"></div>
+
+        <!-- Server Validation Banners -->
         <div id="detail-alerts" class="space-y-2"></div>
 
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <!-- Left / Main Form -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <!-- Left Column: Header + Line Items + Actions -->
           <div class="lg:col-span-7 space-y-5">
-            <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
-              <div class="flex items-center justify-between">
-                <h2 class="text-base font-semibold">Purchase Order Details</h2>
-                <span id="detail-lock-note" class="text-xs text-slate-500"></span>
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 class="text-base font-bold text-slate-900">Purchase Order Header</h2>
+                <span id="detail-lock-note" class="text-xs font-medium px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600"></span>
               </div>
 
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label class="block text-xs font-medium text-slate-600 mb-1">PO Number *</label>
-                  <input id="field-po-number" type="text" placeholder="PO-2026-001" class="po-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">PO Number *</label>
+                  <input id="field-po-number" type="text" placeholder="PO-2026-001" class="po-input w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium" />
                 </div>
                 <div>
-                  <label class="block text-xs font-medium text-slate-600 mb-1">PO Date * <span id="field-po-date-display" class="text-slate-400 font-normal"></span></label>
-                  <input id="field-po-date" type="date" class="po-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">PO Date * <span id="field-po-date-display" class="text-slate-400 font-normal"></span></label>
+                  <input id="field-po-date" type="date" class="po-input w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label class="block text-xs font-medium text-slate-600 mb-1">Vendor Name *</label>
-                  <input id="field-vendor-name" type="text" placeholder="ABC Industries" class="po-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Vendor Name *</label>
+                  <input id="field-vendor-name" type="text" placeholder="ABC Industries" class="po-input w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label class="block text-xs font-medium text-slate-600 mb-1">Document Total (INR) *</label>
-                  <input id="field-doc-total" type="text" placeholder="124500.00" class="po-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-right font-mono" />
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Document Total (INR) *</label>
+                  <input id="field-doc-total" type="text" placeholder="124500.00" class="po-input w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-right font-mono font-semibold" />
                 </div>
               </div>
 
-              <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs text-slate-600">
-                <div>Calculated Line Sum: <span id="calc-total-display" class="font-semibold font-mono text-slate-900">—</span></div>
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 text-xs">
+                <div class="text-slate-600">Calculated Line Sum: <span id="calc-total-display" class="font-semibold font-mono text-slate-900">—</span></div>
                 <div id="totals-match-badge"></div>
               </div>
             </div>
 
             <!-- Line Items Table -->
-            <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
               <div class="flex items-center justify-between">
-                <h3 class="text-base font-semibold">Line Items</h3>
-                <button id="btn-add-line" type="button" class="px-2.5 py-1 text-xs font-medium rounded-md border border-slate-300 bg-white hover:bg-slate-100">+ Add Line Item</button>
+                <div>
+                  <h3 class="text-base font-bold text-slate-900">Line Items</h3>
+                  <p class="text-[11px] text-slate-500">Every row is checked server-side: <code>qty × unit price ≈ line total</code> (within ₹1).</p>
+                </div>
+                <button id="btn-add-line" type="button" class="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white hover:bg-slate-100 transition">+ Add Row</button>
               </div>
               <div class="overflow-x-auto">
                 <table class="w-full text-xs text-left">
-                  <thead class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+                  <thead class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[11px]">
                     <tr>
                       <th class="px-2 py-2">SKU</th>
                       <th class="px-2 py-2">Description</th>
                       <th class="px-2 py-2 w-20 text-right">Qty</th>
                       <th class="px-2 py-2 w-28 text-right">Unit Price (₹)</th>
                       <th class="px-2 py-2 w-28 text-right">Line Total (₹)</th>
-                      <th class="px-2 py-2 w-10"></th>
+                      <th class="px-2 py-2 w-10 text-center">Check</th>
+                      <th class="px-2 py-2 w-8"></th>
                     </tr>
                   </thead>
                   <tbody id="line-items-body" class="divide-y divide-slate-100"></tbody>
@@ -154,49 +227,57 @@
             </div>
 
             <!-- Creator Actions -->
-            <div id="detail-creator-bar" class="hidden flex flex-wrap items-center justify-end gap-3 bg-white rounded-xl border border-slate-200 p-4">
-              <button id="btn-save-draft" type="button" class="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-sm font-medium hover:bg-slate-100">Save Draft</button>
-              <button id="btn-submit-po" type="button" class="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800">Submit for Approval</button>
+            <div id="detail-creator-bar" class="hidden flex flex-wrap items-center justify-end gap-3 bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+              <button id="btn-save-draft" type="button" class="px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-sm font-semibold hover:bg-slate-100 transition">Save Draft</button>
+              <button id="btn-submit-po" type="button" class="px-5 py-2 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 shadow-sm transition">Submit for Approval</button>
+            </div>
+
+            <!-- Own-PO Self-Approval Guard Notice -->
+            <div id="detail-self-approve-note" class="hidden rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 font-medium">
+              Separation of duties: you created this PO, so another Approver must approve or reject it.
             </div>
 
             <!-- Approver Actions -->
-            <div id="detail-approver-bar" class="hidden bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">
-              <h3 class="text-sm font-semibold text-slate-900">Finance Decision</h3>
+            <div id="detail-approver-bar" class="hidden bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
+              <h3 class="text-sm font-bold text-slate-900">Finance Decision</h3>
               <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">Remark / Rejection Reason (required when rejecting)</label>
-                <textarea id="field-decision-remark" rows="2" placeholder="Enter approval note or rejection reason..." class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></textarea>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Approval Note / Rejection Reason <span class="font-normal text-slate-400">(mandatory if rejecting)</span></label>
+                <textarea id="field-decision-remark" rows="2" placeholder="Enter approval note or clear rejection reason..." class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"></textarea>
               </div>
               <div class="flex flex-wrap items-center justify-end gap-3">
-                <button id="btn-reject-po" type="button" class="px-4 py-2 rounded-lg border border-rose-300 bg-rose-50 text-rose-700 text-sm font-semibold hover:bg-rose-100">Reject PO</button>
-                <button id="btn-approve-po" type="button" class="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700">Approve PO</button>
+                <button id="btn-reject-po" type="button" class="px-4 py-2 rounded-xl border border-rose-300 bg-rose-50 text-rose-700 text-sm font-semibold hover:bg-rose-100 transition">Reject PO</button>
+                <button id="btn-approve-po" type="button" class="px-5 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 shadow-sm transition">Approve PO</button>
               </div>
             </div>
           </div>
 
-          <!-- Right Column: PDF Viewer + Audit Trail -->
-          <div class="lg:col-span-5 space-y-5">
-            <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">
+          <!-- Right Column: PDF Viewer + Append-Only Audit Trail -->
+          <div class="lg:col-span-5 space-y-5 lg:sticky lg:top-20">
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
               <div class="flex items-center justify-between gap-2">
-                <h3 class="text-base font-semibold">Original PDF</h3>
-                <a id="link-open-pdf" href="#" target="_blank" rel="noopener noreferrer" class="hidden text-xs font-medium text-indigo-600 hover:underline">Open in new tab &nearr;</a>
+                <h3 class="text-base font-bold text-slate-900">Original PDF</h3>
+                <a id="link-open-pdf" href="#" target="_blank" rel="noopener noreferrer" class="hidden px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold hover:bg-indigo-100 transition">Open in new tab &nearr;</a>
               </div>
               <p id="pdf-filename-label" class="text-xs text-slate-500"></p>
-              <div id="pdf-preview-wrap" class="hidden border border-slate-200 rounded-lg overflow-hidden bg-slate-100 h-80">
+              <div id="pdf-preview-wrap" class="hidden border border-slate-200 rounded-xl overflow-hidden bg-slate-100 h-[440px]">
                 <iframe id="pdf-preview-frame" title="Original PO PDF" class="w-full h-full"></iframe>
               </div>
-              <div id="pdf-empty-wrap" class="p-4 rounded-lg border border-dashed border-slate-300 text-xs text-slate-500 text-center">
+              <div id="pdf-empty-wrap" class="p-6 rounded-xl border border-dashed border-slate-300 text-xs text-slate-500 text-center bg-slate-50">
                 No PDF attached yet.
               </div>
-              <div id="pdf-attach-wrap" class="hidden pt-2">
-                <label class="cursor-pointer inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium hover:bg-slate-100">
+              <div id="pdf-attach-wrap" class="hidden pt-1">
+                <label class="cursor-pointer inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold hover:bg-slate-100 transition">
                   <span>Attach / Replace PDF (max 5 MB)</span>
                   <input id="input-attach-pdf" type="file" accept="application/pdf,.pdf" class="hidden" />
                 </label>
               </div>
             </div>
 
-            <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">
-              <h3 class="text-base font-semibold">Action History <span class="text-xs font-normal text-slate-400">(Append-only)</span></h3>
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="text-base font-bold text-slate-900">Action History</h3>
+                <span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">Append-only</span>
+              </div>
               <ol id="action-history-list" class="space-y-3 text-xs"></ol>
             </div>
           </div>
