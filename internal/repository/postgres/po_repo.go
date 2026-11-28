@@ -309,6 +309,24 @@ func (r *PORepo) ExistsPONumber(ctx context.Context, poNumber string, excludePOI
 	return exists, nil
 }
 
+func (r *PORepo) UpdatePDF(ctx context.Context, poID, storageKey, filename string) error {
+	const q = `
+		UPDATE purchase_orders
+		SET pdf_storage_key = $2,
+			pdf_filename = $3,
+			updated_at = NOW()
+		WHERE id = $1::uuid
+	`
+	tag, err := r.db.Exec(ctx, q, poID, storageKey, filename)
+	if err != nil {
+		return fmt.Errorf("update po pdf metadata: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
 func (r *PORepo) TransitionToSubmitted(ctx context.Context, poID, creatorID string, totalsMatch bool, calculatedTotalPaise *int64, warning string) (bool, error) {
 	const q = `
 		UPDATE purchase_orders

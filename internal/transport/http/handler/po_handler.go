@@ -1,11 +1,14 @@
 package handler
 
 import (
+	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
+	"pep-po-tool/internal/domain"
 	"pep-po-tool/internal/service"
 	"pep-po-tool/internal/transport/http/middleware"
 )
@@ -135,6 +138,47 @@ func (h *POHandler) Reject(w http.ResponseWriter, r *http.Request) {
 	}
 
 	po, err := h.poSvc.RejectPO(r.Context(), user, poID, req.Reason)
+	if err != nil {
+		handleServiceError(w, r, h.logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"purchase_order": po})
+}
+
+// AttachPDF uploads a PDF (<= 5 MB) to object storage and links it to a DRAFT/REJECTED PO.
+func (h *POHandler) AttachPDF(w http.ResponseWriter, r *http.Request) {
+	user, _ := middleware.GetAuthUser(r.Context())
+	poID := chi.URLParam(r, "id")
+
+	r.Body = http.MaxBytesReader(w, r.Body, service.MaxPDFSizeBytes+1024*64)
+	if err := r.ParseMultipartForm(service.MaxPDFSizeBytes + 1024*64); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "PDF file must be 5 MB or smaller"})
+			return
+		}
+		handleServiceError(w, r, h.logger, domain.ErrBadRequest)
+		return
+	}
+
+	file, hdr, err := r.FormFile("file")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Missing 'file' field in multipart upload"})
+		return
+	}
+	defer file.Close()
+
+	data, err := io.ReadAll(io.LimitReader(file, service.MaxPDFSizeBytes+1))
+	if err != nil {
+		handleServiceError(w, r, h.logger, err)
+		return
+	}
+	if len(data) > service.MaxPDFSizeBytes {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "PDF file must be 5 MB or smaller"})
+		return
+	}
+
+	po, err := h.poSvc.AttachPDF(r.Context(), user, poID, hdr.Filename, data)
 	if err != nil {
 		handleServiceError(w, r, h.logger, err)
 		return

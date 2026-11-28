@@ -16,6 +16,7 @@ import (
 	"pep-po-tool/internal/db"
 	"pep-po-tool/internal/repository/postgres"
 	"pep-po-tool/internal/service"
+	"pep-po-tool/internal/storage"
 	httptransport "pep-po-tool/internal/transport/http"
 	"pep-po-tool/internal/transport/http/handler"
 )
@@ -57,6 +58,11 @@ func main() {
 		logger.Warn("auth_secret_ephemeral", "message", "AUTH_SECRET not set; using ephemeral key for development")
 	}
 
+	supabaseStorage := storage.NewSupabaseStorage(cfg.SupabaseURL, cfg.SupabaseServiceKey, cfg.SupabaseBucket)
+	if !supabaseStorage.IsConfigured() {
+		logger.Warn("object_storage_unconfigured", "message", "SUPABASE_URL/SUPABASE_SERVICE_KEY not set; PDF upload disabled")
+	}
+
 	userRepo := postgres.NewUserRepo(pool)
 	refreshTokenRepo := postgres.NewRefreshTokenRepo(pool)
 	poRepo := postgres.NewPORepo(pool)
@@ -68,13 +74,14 @@ func main() {
 		logger.Error("auth_service_init_failed", "error", err.Error())
 		os.Exit(1)
 	}
-	poSvc := service.NewPOService(poRepo, historyRepo, txRunner)
+	poSvc := service.NewPOService(poRepo, historyRepo, txRunner, supabaseStorage, logger)
 
 	healthHandler := handler.NewHealthHandler(pool, logger)
 	authHandler := handler.NewAuthHandler(authSvc, cfg.CookieSecure, logger)
 	poHandler := handler.NewPOHandler(poSvc, logger)
+	uiHandler := handler.NewUIHandler()
 
-	router := httptransport.NewRouter(logger, authSvc, healthHandler, authHandler, poHandler)
+	router := httptransport.NewRouter(logger, authSvc, healthHandler, authHandler, poHandler, uiHandler)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,

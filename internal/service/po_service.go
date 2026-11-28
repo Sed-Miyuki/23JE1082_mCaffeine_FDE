@@ -1,13 +1,20 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
+	"path/filepath"
 	"strings"
 
 	"pep-po-tool/internal/domain"
 )
+
+const MaxPDFSizeBytes = 5 * 1024 * 1024 // 5 MB
 
 // POInput holds editable fields for creating or updating a Purchase Order.
 type POInput struct {
@@ -27,14 +34,18 @@ type POService struct {
 	pos     PORepository
 	history HistoryRepository
 	tx      TxRunner
+	storage ObjectStorage
+	logger  *slog.Logger
 }
 
 // NewPOService constructs a POService.
-func NewPOService(pos PORepository, history HistoryRepository, tx TxRunner) *POService {
+func NewPOService(pos PORepository, history HistoryRepository, tx TxRunner, storage ObjectStorage, logger *slog.Logger) *POService {
 	return &POService{
 		pos:     pos,
 		history: history,
 		tx:      tx,
+		storage: storage,
+		logger:  logger,
 	}
 }
 
@@ -399,8 +410,74 @@ func (s *POService) decidePO(ctx context.Context, user domain.AuthUser, poID str
 	return result, nil
 }
 
+// AttachPDF validates and uploads a PDF (<= 5 MB, %PDF- header) to Supabase Storage for a DRAFT/REJECTED PO.
+func (s *POService) AttachPDF(ctx context.Context, user domain.AuthUser, poID, filename string, data []byte) (*domain.PurchaseOrder, error) {
+	if !user.IsCreator {
+		return nil, domain.ErrForbidden
+	}
+	if len(data) == 0 || len(data) > MaxPDFSizeBytes {
+		return nil, fmt.Errorf("%w: PDF must be between 1 byte and 5 MB", domain.ErrBadRequest)
+	}
+	if !bytes.HasPrefix(data, []byte("%PDF-")) {
+		return nil, fmt.Errorf("%w: uploaded file is not a valid PDF", domain.ErrBadRequest)
+	}
+	if s.storage == nil || !s.storage.IsConfigured() {
+		return nil, fmt.Errorf("object storage is not configured")
+	}
+
+	existing, err := s.pos.GetByID(ctx, poID)
+	if err != nil {
+		return nil, err
+	}
+	if existing.CreatedBy != user.ID {
+		return nil, domain.ErrNotFound
+	}
+	if existing.Status != domain.StatusDraft && existing.Status != domain.StatusRejected {
+		return nil, domain.ErrConflict
+	}
+
+	safeName := sanitizePDFFilename(filename)
+	storageKey := fmt.Sprintf("pos/%s/%s/%s.pdf", user.ID, poID, randomHexString(8))
+	if err := s.storage.UploadPDF(ctx, storageKey, data, "application/pdf"); err != nil {
+		return nil, fmt.Errorf("upload pdf to object storage: %w", err)
+	}
+
+	var updated *domain.PurchaseOrder
+	err = s.tx.RunInTx(ctx, func(txCtx context.Context, repos TxRepos) error {
+		locked, getErr := repos.POs.GetByIDForUpdate(txCtx, poID)
+		if getErr != nil {
+			return getErr
+		}
+		if locked.CreatedBy != user.ID {
+			return domain.ErrNotFound
+		}
+		if locked.Status != domain.StatusDraft && locked.Status != domain.StatusRejected {
+			return domain.ErrConflict
+		}
+		if err := repos.POs.UpdatePDF(txCtx, poID, storageKey, safeName); err != nil {
+			return err
+		}
+		locked, err = repos.POs.GetByID(txCtx, poID)
+		if err != nil {
+			return err
+		}
+		locked.ActionHistory, err = repos.History.ListByPOID(txCtx, poID)
+		if err != nil {
+			return err
+		}
+		updated = locked
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	checks := EvaluatePOChecks(updated)
+	s.enrichPOView(ctx, user, updated, checks)
+	return updated, nil
+}
+
 func (s *POService) enrichPOView(ctx context.Context, user domain.AuthUser, po *domain.PurchaseOrder, checks CheckResult) {
-	_ = ctx
 	po.ValidationErrors = checks.Errors
 	po.ValidationWarnings = checks.Warnings
 
@@ -414,7 +491,31 @@ func (s *POService) enrichPOView(ctx context.Context, user domain.AuthUser, po *
 		}
 	}
 
+	if po.PDFStorageKey != "" && po.PDFStorageKey != "manual-entry" && s.storage != nil && s.storage.IsConfigured() {
+		if signedURL, err := s.storage.CreateSignedURL(ctx, po.PDFStorageKey, 300); err == nil {
+			po.PDFSignedURL = signedURL
+		} else if s.logger != nil {
+			s.logger.Warn("pdf_signed_url_failed", "po_id", po.ID, "error", err.Error())
+		}
+	}
+
 	applyCapabilities(user, po)
+}
+
+func sanitizePDFFilename(name string) string {
+	base := filepath.Base(strings.TrimSpace(name))
+	if base == "" || base == "." || base == "/" {
+		return "document.pdf"
+	}
+	return base
+}
+
+func randomHexString(nBytes int) string {
+	b := make([]byte, nBytes)
+	if _, err := rand.Read(b); err != nil {
+		return "file"
+	}
+	return hex.EncodeToString(b)
 }
 
 func canViewPO(user domain.AuthUser, po *domain.PurchaseOrder) bool {

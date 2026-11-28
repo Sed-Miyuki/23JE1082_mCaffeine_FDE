@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -278,6 +279,20 @@ func (a *memRepoAdapter) ExistsPONumber(_ context.Context, poNumber string, excl
 	return false, nil
 }
 
+func (a *memRepoAdapter) UpdatePDF(_ context.Context, poID, storageKey, filename string) error {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	po, ok := a.store.pos[poID]
+	if !ok {
+		return domain.ErrNotFound
+	}
+	po.PDFStorageKey = storageKey
+	po.PDFFilename = filename
+	po.UpdatedAt = time.Now().UTC()
+	a.store.pos[poID] = po
+	return nil
+}
+
 func (a *memRepoAdapter) TransitionToSubmitted(_ context.Context, poID, creatorID string, totalsMatch bool, calculatedTotalPaise *int64, warning string) (bool, error) {
 	a.store.mu.Lock()
 	defer a.store.mu.Unlock()
@@ -368,19 +383,43 @@ func (r *fullMemTxRunner) RunInTx(ctx context.Context, fn func(ctx context.Conte
 
 // --- Test Harness ---
 
+type memStorage struct {
+	mu      sync.Mutex
+	objects map[string][]byte
+}
+
+func newMemStorage() *memStorage {
+	return &memStorage{objects: make(map[string][]byte)}
+}
+
+func (m *memStorage) IsConfigured() bool { return true }
+
+func (m *memStorage) UploadPDF(_ context.Context, objectKey string, data []byte, _ string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := append([]byte(nil), data...)
+	m.objects[objectKey] = cp
+	return nil
+}
+
+func (m *memStorage) CreateSignedURL(_ context.Context, objectKey string, _ int) (string, error) {
+	return "https://storage.example.test/signed/" + objectKey + "?token=xyz", nil
+}
+
 func setupTestServer(t *testing.T) (http.Handler, *memStore) {
 	t.Helper()
 	store := newMemStore()
 	base := &memRepoAdapter{store: store}
 	poRepo := &poRepoAdapter{base}
 	tx := &fullMemTxRunner{store: store}
+	st := newMemStorage()
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 
 	authSvc, err := service.NewAuthService(store, base, tx, "test-secret-key-32-bytes-minimum")
 	if err != nil {
 		t.Fatalf("NewAuthService: %v", err)
 	}
-	poSvc := service.NewPOService(poRepo, base, tx)
+	poSvc := service.NewPOService(poRepo, base, tx, st, logger)
 
 	seed := func(username string, isCreator, isApprover bool) {
 		hash, err := service.HashPassword("Pass@123")
@@ -406,6 +445,7 @@ func setupTestServer(t *testing.T) (http.Handler, *memStore) {
 		handler.NewHealthHandler(nil, logger),
 		handler.NewAuthHandler(authSvc, false, logger),
 		handler.NewPOHandler(poSvc, logger),
+		handler.NewUIHandler(),
 	)
 	return router, store
 }
@@ -701,5 +741,84 @@ func TestRBACAndWorkflowRules(t *testing.T) {
 	}
 	if okCount != 1 || conflictCount != 1 {
 		t.Fatalf("expected 1x 200 and 1x 409 on concurrent approve, got ok=%d conflict=%d", okCount, conflictCount)
+	}
+}
+
+func doMultipartUpload(h http.Handler, path string, cookie *http.Cookie, filename string, content []byte) *httptest.ResponseRecorder {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	part, _ := mw.CreateFormFile("file", filename)
+	_, _ = part.Write(content)
+	_ = mw.Close()
+
+	req := httptest.NewRequest(http.MethodPost, path, &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestPDFStorageAttachmentAndEmbeddedUI(t *testing.T) {
+	h, _ := setupTestServer(t)
+
+	// 1. Embedded UI HTML & JS served cleanly
+	recUI := doReq(h, http.MethodGet, "/", nil, nil)
+	if recUI.Code != http.StatusOK || !strings.Contains(recUI.Body.String(), "PEP Brands") {
+		t.Fatalf("expected 200 HTML for /, got %d", recUI.Code)
+	}
+	recJS := doReq(h, http.MethodGet, "/static/app.js", nil, nil)
+	if recJS.Code != http.StatusOK || !strings.Contains(recJS.Body.String(), "apiFetch") {
+		t.Fatalf("expected 200 JS for /static/app.js, got %d", recJS.Code)
+	}
+
+	c1 := loginUser(t, h, "creator1", "Pass@123").accessCookie
+	c2 := loginUser(t, h, "creator2", "Pass@123").accessCookie
+
+	createRec := doReq(h, http.MethodPost, "/api/pos", c1, map[string]any{
+		"po_number":            "PO-2026-099",
+		"po_date":              "2026-11-18",
+		"vendor_name":          "ABC Industries",
+		"document_total_paise": 50000,
+	})
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("create failed: %d", createRec.Code)
+	}
+	var cResp struct {
+		PurchaseOrder domain.PurchaseOrder `json:"purchase_order"`
+	}
+	_ = json.Unmarshal(createRec.Body.Bytes(), &cResp)
+	poID := cResp.PurchaseOrder.ID
+
+	// 2. Non-PDF rejected with 400
+	if rec := doMultipartUpload(h, "/api/pos/"+poID+"/pdf", c1, "evil.exe", []byte("not-a-pdf")); rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for non-PDF upload, got %d", rec.Code)
+	}
+
+	// 3. > 5 MB rejected with 413
+	oversized := append([]byte("%PDF-1.4\n"), make([]byte, service.MaxPDFSizeBytes+10)...)
+	if rec := doMultipartUpload(h, "/api/pos/"+poID+"/pdf", c1, "big.pdf", oversized); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for >5MB PDF, got %d", rec.Code)
+	}
+
+	// 4. Cross-creator PDF attach rejected with 404
+	validPDF := []byte("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF")
+	if rec := doMultipartUpload(h, "/api/pos/"+poID+"/pdf", c2, "po.pdf", validPDF); rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for creator2 attaching PDF to creator1 PO, got %d", rec.Code)
+	}
+
+	// 5. Valid PDF attach succeeds and GET returns signed URL
+	attachRec := doMultipartUpload(h, "/api/pos/"+poID+"/pdf", c1, "sample.pdf", validPDF)
+	if attachRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 attaching PDF, got %d: %s", attachRec.Code, attachRec.Body.String())
+	}
+	var aResp struct {
+		PurchaseOrder domain.PurchaseOrder `json:"purchase_order"`
+	}
+	_ = json.Unmarshal(attachRec.Body.Bytes(), &aResp)
+	if !strings.HasPrefix(aResp.PurchaseOrder.PDFSignedURL, "https://storage.example.test/signed/") {
+		t.Fatalf("expected signed URL, got %q", aResp.PurchaseOrder.PDFSignedURL)
 	}
 }

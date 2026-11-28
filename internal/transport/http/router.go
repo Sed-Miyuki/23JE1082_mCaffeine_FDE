@@ -11,13 +11,14 @@ import (
 	"pep-po-tool/internal/transport/http/middleware"
 )
 
-// NewRouter builds the root chi HTTP router with observability, JWT auth, and RBAC middlewares.
+// NewRouter builds the root chi HTTP router with observability, JWT auth, RBAC middlewares, and embedded UI.
 func NewRouter(
 	logger *slog.Logger,
 	authSvc *service.AuthService,
 	healthHandler *handler.HealthHandler,
 	authHandler *handler.AuthHandler,
 	poHandler *handler.POHandler,
+	uiHandler *handler.UIHandler,
 ) http.Handler {
 	r := chi.NewRouter()
 
@@ -27,7 +28,13 @@ func NewRouter(
 
 	r.Get("/health", healthHandler.Health)
 	r.Get("/api/health", healthHandler.Health)
-	r.Get("/", healthHandler.Root)
+
+	if uiHandler != nil {
+		r.Get("/", uiHandler.Index)
+		r.Handle("/static/*", uiHandler.Static())
+	} else {
+		r.Get("/", healthHandler.Root)
+	}
 
 	r.Route("/api/auth", func(r chi.Router) {
 		r.Post("/login", authHandler.Login)
@@ -45,6 +52,7 @@ func NewRouter(
 
 		r.With(middleware.RequireCreator).Post("/", poHandler.Create)
 		r.With(middleware.RequireCreator).Put("/{id}", poHandler.Update)
+		r.With(middleware.RequireCreator).Post("/{id}/pdf", poHandler.AttachPDF)
 		r.With(middleware.RequireCreator).Post("/{id}/submit", poHandler.Submit)
 
 		r.With(middleware.RequireApprover).Post("/{id}/approve", poHandler.Approve)

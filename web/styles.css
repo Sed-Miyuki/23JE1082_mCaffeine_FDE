@@ -1,0 +1,10 @@
+.field-error {
+  border-color: #e11d48 !important;
+  background-color: #fff1f2 !important;
+}
+
+.po-input:disabled {
+  background-color: #f8fafc;
+  color: #475569;
+  cursor: not-allowed;
+}
