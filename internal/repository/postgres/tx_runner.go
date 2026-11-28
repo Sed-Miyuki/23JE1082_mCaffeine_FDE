@@ -23,8 +23,10 @@ func NewPostgresTxRunner(txManager *db.TxManager) *PostgresTxRunner {
 func (r *PostgresTxRunner) RunInTx(ctx context.Context, fn func(ctx context.Context, repos service.TxRepos) error) error {
 	return r.txManager.WithTx(ctx, func(tx pgx.Tx) error {
 		repos := service.TxRepos{
-			POs:     NewPORepo(tx),
-			History: NewHistoryRepo(tx),
+			Users:         NewUserRepo(tx),
+			RefreshTokens: NewRefreshTokenRepo(tx),
+			POs:           NewPORepo(tx),
+			History:       NewHistoryRepo(tx),
 		}
 		return fn(ctx, repos)
 	})

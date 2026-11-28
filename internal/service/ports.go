@@ -13,6 +13,15 @@ type UserRepository interface {
 	Upsert(ctx context.Context, user domain.User) (*domain.User, error)
 }
 
+// RefreshTokenRepository defines persistence operations for revocable refresh tokens.
+type RefreshTokenRepository interface {
+	Create(ctx context.Context, token domain.RefreshToken) (*domain.RefreshToken, error)
+	GetByHashForUpdate(ctx context.Context, tokenHash string) (*domain.RefreshToken, error)
+	Revoke(ctx context.Context, tokenID string, replacedByID *string) error
+	RevokeByHash(ctx context.Context, tokenHash string) error
+	RevokeAllForUser(ctx context.Context, userID string) error
+}
+
 // PORepository defines persistence operations for purchase orders and line items.
 type PORepository interface {
 	Create(ctx context.Context, po *domain.PurchaseOrder) (*domain.PurchaseOrder, error)
@@ -34,8 +43,10 @@ type HistoryRepository interface {
 
 // TxRepos holds repositories bound to the active database transaction.
 type TxRepos struct {
-	POs     PORepository
-	History HistoryRepository
+	Users         UserRepository
+	RefreshTokens RefreshTokenRepository
+	POs           PORepository
+	History       HistoryRepository
 }
 
 // TxRunner runs business operations atomically inside an ACID transaction.

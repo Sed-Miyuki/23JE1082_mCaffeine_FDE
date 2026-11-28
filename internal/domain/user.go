@@ -22,6 +22,17 @@ type AuthUser struct {
 	IsApprover bool   `json:"is_approver"`
 }
 
+// RefreshToken represents a DB-stored hashed refresh token for rotation and revocation.
+type RefreshToken struct {
+	ID         string
+	UserID     string
+	TokenHash  string
+	ExpiresAt  time.Time
+	RevokedAt  *time.Time
+	ReplacedBy *string
+	CreatedAt  time.Time
+}
+
 // ToAuthUser converts a User record into a safe AuthUser view.
 func (u User) ToAuthUser() AuthUser {
 	return AuthUser{

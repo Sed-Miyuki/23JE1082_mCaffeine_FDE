@@ -3,6 +3,7 @@ package httptransport_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -23,18 +24,20 @@ import (
 // --- Thread-safe in-memory repository stub implementing service ports & transaction semantics ---
 
 type memStore struct {
-	mu      sync.Mutex
-	seq     int
-	users   map[string]domain.User
-	pos     map[string]domain.PurchaseOrder
-	history map[string][]domain.ActionHistory
+	mu            sync.Mutex
+	seq           int
+	users         map[string]domain.User
+	refreshTokens map[string]domain.RefreshToken
+	pos           map[string]domain.PurchaseOrder
+	history       map[string][]domain.ActionHistory
 }
 
 func newMemStore() *memStore {
 	return &memStore{
-		users:   make(map[string]domain.User),
-		pos:     make(map[string]domain.PurchaseOrder),
-		history: make(map[string][]domain.ActionHistory),
+		users:         make(map[string]domain.User),
+		refreshTokens: make(map[string]domain.RefreshToken),
+		pos:           make(map[string]domain.PurchaseOrder),
+		history:       make(map[string][]domain.ActionHistory),
 	}
 }
 
@@ -85,40 +88,75 @@ func (s *memStore) clonePO(po domain.PurchaseOrder) domain.PurchaseOrder {
 	return cp
 }
 
-type memTxRunner struct {
-	store *memStore
-}
-
-func (r *memTxRunner) RunInTx(ctx context.Context, fn func(ctx context.Context, repos service.TxRepos) error) error {
-	r.store.mu.Lock()
-	// Snapshot for rollback on error
-	poSnap := make(map[string]domain.PurchaseOrder, len(r.store.pos))
-	for k, v := range r.store.pos {
-		poSnap[k] = r.store.clonePO(v)
-	}
-	histSnap := make(map[string][]domain.ActionHistory, len(r.store.history))
-	for k, v := range r.store.history {
-		histSnap[k] = append([]domain.ActionHistory(nil), v...)
-	}
-	r.store.mu.Unlock()
-
-	txRepo := &memRepoAdapter{store: r.store}
-	err := fn(ctx, service.TxRepos{POs: txRepo, History: txRepo})
-	if err != nil {
-		r.store.mu.Lock()
-		r.store.pos = poSnap
-		r.store.history = histSnap
-		r.store.mu.Unlock()
-		return err
-	}
-	return nil
-}
-
 type memRepoAdapter struct {
 	store *memStore
 }
 
-func (a *memRepoAdapter) Create(_ context.Context, po *domain.PurchaseOrder) (*domain.PurchaseOrder, error) {
+func (a *memRepoAdapter) Create(_ context.Context, token domain.RefreshToken) (*domain.RefreshToken, error) {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	token.ID = a.store.nextID("rt")
+	token.CreatedAt = time.Now().UTC()
+	a.store.refreshTokens[token.ID] = token
+	cp := token
+	return &cp, nil
+}
+
+func (a *memRepoAdapter) GetByHashForUpdate(_ context.Context, tokenHash string) (*domain.RefreshToken, error) {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	for _, rt := range a.store.refreshTokens {
+		if rt.TokenHash == tokenHash {
+			cp := rt
+			return &cp, nil
+		}
+	}
+	return nil, domain.ErrNotFound
+}
+
+func (a *memRepoAdapter) Revoke(_ context.Context, tokenID string, replacedByID *string) error {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	rt, ok := a.store.refreshTokens[tokenID]
+	if !ok {
+		return nil
+	}
+	if rt.RevokedAt == nil {
+		now := time.Now().UTC()
+		rt.RevokedAt = &now
+		rt.ReplacedBy = replacedByID
+		a.store.refreshTokens[tokenID] = rt
+	}
+	return nil
+}
+
+func (a *memRepoAdapter) RevokeByHash(_ context.Context, tokenHash string) error {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	now := time.Now().UTC()
+	for id, rt := range a.store.refreshTokens {
+		if rt.TokenHash == tokenHash && rt.RevokedAt == nil {
+			rt.RevokedAt = &now
+			a.store.refreshTokens[id] = rt
+		}
+	}
+	return nil
+}
+
+func (a *memRepoAdapter) RevokeAllForUser(_ context.Context, userID string) error {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	now := time.Now().UTC()
+	for id, rt := range a.store.refreshTokens {
+		if rt.UserID == userID && rt.RevokedAt == nil {
+			rt.RevokedAt = &now
+			a.store.refreshTokens[id] = rt
+		}
+	}
+	return nil
+}
+
+func (a *memRepoAdapter) CreatePO(_ context.Context, po *domain.PurchaseOrder) (*domain.PurchaseOrder, error) {
 	a.store.mu.Lock()
 	defer a.store.mu.Unlock()
 	if po.PONumber != nil {
@@ -136,6 +174,15 @@ func (a *memRepoAdapter) Create(_ context.Context, po *domain.PurchaseOrder) (*d
 	a.store.pos[po.ID] = a.store.clonePO(*po)
 	cp := a.store.clonePO(*po)
 	return &cp, nil
+}
+
+// Satisfy service.PORepository.Create while keeping RefreshTokenRepository.Create distinct via a tiny wrapper.
+type poRepoAdapter struct {
+	*memRepoAdapter
+}
+
+func (p *poRepoAdapter) Create(ctx context.Context, po *domain.PurchaseOrder) (*domain.PurchaseOrder, error) {
+	return p.CreatePO(ctx, po)
 }
 
 func (a *memRepoAdapter) Update(_ context.Context, po *domain.PurchaseOrder) (*domain.PurchaseOrder, error) {
@@ -280,20 +327,60 @@ func (a *memRepoAdapter) ListByPOID(_ context.Context, poID string) ([]domain.Ac
 	return h, nil
 }
 
+// Ensure memTxRunner passes poRepoAdapter as PORepository
+type fullMemTxRunner struct {
+	store *memStore
+}
+
+func (r *fullMemTxRunner) RunInTx(ctx context.Context, fn func(ctx context.Context, repos service.TxRepos) error) error {
+	r.store.mu.Lock()
+	poSnap := make(map[string]domain.PurchaseOrder, len(r.store.pos))
+	for k, v := range r.store.pos {
+		poSnap[k] = r.store.clonePO(v)
+	}
+	histSnap := make(map[string][]domain.ActionHistory, len(r.store.history))
+	for k, v := range r.store.history {
+		histSnap[k] = append([]domain.ActionHistory(nil), v...)
+	}
+	rtSnap := make(map[string]domain.RefreshToken, len(r.store.refreshTokens))
+	for k, v := range r.store.refreshTokens {
+		rtSnap[k] = v
+	}
+	r.store.mu.Unlock()
+
+	base := &memRepoAdapter{store: r.store}
+	err := fn(ctx, service.TxRepos{
+		Users:         r.store,
+		RefreshTokens: base,
+		POs:           &poRepoAdapter{base},
+		History:       base,
+	})
+	if err != nil {
+		r.store.mu.Lock()
+		r.store.pos = poSnap
+		r.store.history = histSnap
+		r.store.refreshTokens = rtSnap
+		r.store.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
 // --- Test Harness ---
 
 func setupTestServer(t *testing.T) (http.Handler, *memStore) {
 	t.Helper()
 	store := newMemStore()
-	repo := &memRepoAdapter{store: store}
-	tx := &memTxRunner{store: store}
+	base := &memRepoAdapter{store: store}
+	poRepo := &poRepoAdapter{base}
+	tx := &fullMemTxRunner{store: store}
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 
-	authSvc, err := service.NewAuthService(store, "test-secret-key-32-bytes-minimum")
+	authSvc, err := service.NewAuthService(store, base, tx, "test-secret-key-32-bytes-minimum")
 	if err != nil {
 		t.Fatalf("NewAuthService: %v", err)
 	}
-	poSvc := service.NewPOService(repo, repo, tx)
+	poSvc := service.NewPOService(poRepo, base, tx)
 
 	seed := func(username string, isCreator, isApprover bool) {
 		hash, err := service.HashPassword("Pass@123")
@@ -323,7 +410,13 @@ func setupTestServer(t *testing.T) (http.Handler, *memStore) {
 	return router, store
 }
 
-func loginCookie(t *testing.T, h http.Handler, username, password string) *http.Cookie {
+type authSession struct {
+	accessCookie  *http.Cookie
+	refreshCookie *http.Cookie
+	pair          service.TokenPair
+}
+
+func loginUser(t *testing.T, h http.Handler, username, password string) authSession {
 	t.Helper()
 	body, _ := json.Marshal(map[string]string{"login": username, "password": password})
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", bytes.NewReader(body))
@@ -333,13 +426,21 @@ func loginCookie(t *testing.T, h http.Handler, username, password string) *http.
 	if rec.Code != http.StatusOK {
 		t.Fatalf("login %s failed: status=%d body=%s", username, rec.Code, rec.Body.String())
 	}
+
+	var sess authSession
+	_ = json.Unmarshal(rec.Body.Bytes(), &sess.pair)
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == "pep_session" {
-			return c
+		switch c.Name {
+		case "pep_access":
+			sess.accessCookie = c
+		case "pep_refresh":
+			sess.refreshCookie = c
 		}
 	}
-	t.Fatalf("pep_session cookie missing for %s", username)
-	return nil
+	if sess.accessCookie == nil || sess.refreshCookie == nil {
+		t.Fatalf("expected both pep_access and pep_refresh cookies for %s", username)
+	}
+	return sess
 }
 
 func doReq(h http.Handler, method, path string, cookie *http.Cookie, payload any) *httptest.ResponseRecorder {
@@ -360,6 +461,70 @@ func doReq(h http.Handler, method, path string, cookie *http.Cookie, payload any
 	return rec
 }
 
+func TestJWTAccessAndRefreshTokenLifecycle(t *testing.T) {
+	h, _ := setupTestServer(t)
+
+	sess := loginUser(t, h, "creator1", "Pass@123")
+
+	// 1. Access token is a valid 3-part HS256 JWT and works via Bearer header too
+	parts := strings.Split(sess.pair.AccessToken, ".")
+	if len(parts) != 3 {
+		t.Fatalf("expected 3-part JWT, got %d parts", len(parts))
+	}
+	reqBearer := httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
+	reqBearer.Header.Set("Authorization", "Bearer "+sess.pair.AccessToken)
+	recBearer := httptest.NewRecorder()
+	h.ServeHTTP(recBearer, reqBearer)
+	if recBearer.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid Bearer JWT, got %d", recBearer.Code)
+	}
+
+	// 2. Reject alg:none JWT attack
+	algNoneHdr := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
+	forged := algNoneHdr + "." + parts[1] + "."
+	reqForged := httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
+	reqForged.Header.Set("Authorization", "Bearer "+forged)
+	recForged := httptest.NewRecorder()
+	h.ServeHTTP(recForged, reqForged)
+	if recForged.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for alg:none JWT, got %d", recForged.Code)
+	}
+
+	// 3. Refresh token rotation issues new token pair and revokes old refresh token
+	recRefresh := doReq(h, http.MethodPost, "/api/auth/refresh", sess.refreshCookie, nil)
+	if recRefresh.Code != http.StatusOK {
+		t.Fatalf("expected 200 on first refresh, got %d: %s", recRefresh.Code, recRefresh.Body.String())
+	}
+	var rotatedPair service.TokenPair
+	_ = json.Unmarshal(recRefresh.Body.Bytes(), &rotatedPair)
+	if rotatedPair.RefreshToken == "" || rotatedPair.RefreshToken == sess.pair.RefreshToken {
+		t.Fatalf("expected a new rotated refresh token")
+	}
+
+	// 4. Replay of old refresh token triggers reuse detection -> 401 AND revokes rotated token too!
+	recReplay := doReq(h, http.MethodPost, "/api/auth/refresh", sess.refreshCookie, nil)
+	if recReplay.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on replayed refresh token, got %d", recReplay.Code)
+	}
+	recAfterLockdown := doReq(h, http.MethodPost, "/api/auth/refresh", nil, map[string]string{
+		"refresh_token": rotatedPair.RefreshToken,
+	})
+	if recAfterLockdown.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 after reuse detection revoked user's sessions, got %d", recAfterLockdown.Code)
+	}
+
+	// 5. Explicit logout revokes refresh token in DB
+	sess2 := loginUser(t, h, "creator1", "Pass@123")
+	recLogout := doReq(h, http.MethodPost, "/api/auth/logout", sess2.refreshCookie, nil)
+	if recLogout.Code != http.StatusOK {
+		t.Fatalf("expected 200 on logout, got %d", recLogout.Code)
+	}
+	recAfterLogout := doReq(h, http.MethodPost, "/api/auth/refresh", sess2.refreshCookie, nil)
+	if recAfterLogout.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 refreshing after logout, got %d", recAfterLogout.Code)
+	}
+}
+
 func TestRBACAndWorkflowRules(t *testing.T) {
 	h, _ := setupTestServer(t)
 
@@ -371,10 +536,10 @@ func TestRBACAndWorkflowRules(t *testing.T) {
 		t.Fatalf("expected 401 unauthenticated GET /api/auth/me, got %d", rec.Code)
 	}
 
-	c1 := loginCookie(t, h, "creator1", "Pass@123")
-	c2 := loginCookie(t, h, "creator2", "Pass@123")
-	a1 := loginCookie(t, h, "approver1", "Pass@123")
-	l1 := loginCookie(t, h, "lead1", "Pass@123")
+	c1 := loginUser(t, h, "creator1", "Pass@123").accessCookie
+	c2 := loginUser(t, h, "creator2", "Pass@123").accessCookie
+	a1 := loginUser(t, h, "approver1", "Pass@123").accessCookie
+	l1 := loginUser(t, h, "lead1", "Pass@123").accessCookie
 
 	// Approver-only cannot create a PO (403)
 	validPO := map[string]any{

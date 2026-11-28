@@ -58,11 +58,12 @@ func main() {
 	}
 
 	userRepo := postgres.NewUserRepo(pool)
+	refreshTokenRepo := postgres.NewRefreshTokenRepo(pool)
 	poRepo := postgres.NewPORepo(pool)
 	historyRepo := postgres.NewHistoryRepo(pool)
 	txRunner := postgres.NewPostgresTxRunner(db.NewTxManager(pool))
 
-	authSvc, err := service.NewAuthService(userRepo, cfg.AuthSecret)
+	authSvc, err := service.NewAuthService(userRepo, refreshTokenRepo, txRunner, cfg.AuthSecret)
 	if err != nil {
 		logger.Error("auth_service_init_failed", "error", err.Error())
 		os.Exit(1)

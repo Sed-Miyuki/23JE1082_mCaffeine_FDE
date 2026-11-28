@@ -11,23 +11,24 @@ import (
 )
 
 const (
-	SessionCookieName         = "pep_session"
+	AccessCookieName          = "pep_access"
+	RefreshCookieName         = "pep_refresh"
 	authUserCtxKey     ctxKey = "auth_user"
 )
 
-// RequireAuth verifies the signed session cookie (or Bearer token) and returns 401 if missing or invalid.
+// RequireAuth verifies the HS256 Access JWT from cookie or Bearer header and returns 401 if missing or invalid.
 func RequireAuth(authSvc *service.AuthService) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			token := extractToken(r)
+			token := extractAccessToken(r)
 			if token == "" {
 				writeAuthError(w, http.StatusUnauthorized, "authentication required")
 				return
 			}
 
-			user, err := authSvc.VerifySessionToken(token)
+			user, err := authSvc.VerifyAccessToken(token)
 			if err != nil {
-				writeAuthError(w, http.StatusUnauthorized, "invalid or expired session")
+				writeAuthError(w, http.StatusUnauthorized, "invalid or expired access token")
 				return
 			}
 
@@ -75,13 +76,13 @@ func GetAuthUser(ctx context.Context) (domain.AuthUser, bool) {
 	return u, ok
 }
 
-func extractToken(r *http.Request) string {
-	if cookie, err := r.Cookie(SessionCookieName); err == nil && strings.TrimSpace(cookie.Value) != "" {
-		return strings.TrimSpace(cookie.Value)
-	}
+func extractAccessToken(r *http.Request) string {
 	authz := strings.TrimSpace(r.Header.Get("Authorization"))
 	if strings.HasPrefix(strings.ToLower(authz), "bearer ") {
 		return strings.TrimSpace(authz[7:])
+	}
+	if cookie, err := r.Cookie(AccessCookieName); err == nil && strings.TrimSpace(cookie.Value) != "" {
+		return strings.TrimSpace(cookie.Value)
 	}
 	return ""
 }

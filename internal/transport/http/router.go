@@ -11,7 +11,7 @@ import (
 	"pep-po-tool/internal/transport/http/middleware"
 )
 
-// NewRouter builds the root chi HTTP router with observability, auth, and RBAC middlewares.
+// NewRouter builds the root chi HTTP router with observability, JWT auth, and RBAC middlewares.
 func NewRouter(
 	logger *slog.Logger,
 	authSvc *service.AuthService,
@@ -31,7 +31,9 @@ func NewRouter(
 
 	r.Route("/api/auth", func(r chi.Router) {
 		r.Post("/login", authHandler.Login)
+		r.Post("/refresh", authHandler.Refresh)
 		r.Post("/logout", authHandler.Logout)
+		r.With(middleware.RequireAuth(authSvc)).Post("/logout-all", authHandler.LogoutAll)
 		r.With(middleware.RequireAuth(authSvc)).Get("/me", authHandler.Me)
 	})
 
