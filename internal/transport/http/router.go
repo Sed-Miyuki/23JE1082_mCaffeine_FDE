@@ -61,5 +61,7 @@ func NewRouter(
 		r.With(middleware.RequireApprover).Post("/{id}/reject", poHandler.Reject)
 	})
 
+	r.With(middleware.RequireAuth(authSvc), middleware.RequireApprover).Post("/api/admin/reset", poHandler.ResetDemo)
+
 	return r
 }

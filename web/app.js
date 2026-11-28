@@ -1,6 +1,8 @@
 (() => {
   const state = {
     user: null,
+    allowReset: false,
+    resetArmed: false,
     activeTab: "my",
     pos: [],
     searchQuery: "",
@@ -24,6 +26,8 @@
     btnTogglePassword: document.getElementById("btn-toggle-password"),
     btnLoginSubmit: document.getElementById("btn-login-submit"),
     loginError: document.getElementById("login-error"),
+    btnResetDemo: document.getElementById("btn-reset-demo"),
+    btnResetDemoLabel: document.getElementById("btn-reset-demo-label"),
     dashboardKPIs: document.getElementById("dashboard-kpis"),
     dashboardTabs: document.getElementById("dashboard-tabs"),
     creatorDropzone: document.getElementById("creator-dropzone"),
@@ -68,6 +72,32 @@
     actionHistoryList: document.getElementById("action-history-list"),
   };
 
+  // --- Theme (Dark / Light Mode) ---
+  const sunIcon = `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>`;
+  const moonIcon = `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
+
+  function renderThemeButtons() {
+    const isDark = document.documentElement.classList.contains("dark");
+    const topBtn = document.getElementById("btn-theme-toggle");
+    const loginBtn = document.getElementById("btn-login-theme-toggle");
+    if (topBtn) topBtn.innerHTML = isDark ? sunIcon : moonIcon;
+    if (loginBtn) {
+      loginBtn.innerHTML = isDark ? `${sunIcon}<span>Light Mode</span>` : `${moonIcon}<span>Dark Mode</span>`;
+    }
+  }
+
+  function toggleTheme() {
+    const isDark = document.documentElement.classList.toggle("dark");
+    localStorage.setItem("pep_theme", isDark ? "dark" : "light");
+    renderThemeButtons();
+  }
+
+  document.querySelectorAll(".theme-toggle-btn").forEach((btn) => {
+    btn.addEventListener("click", toggleTheme);
+  });
+  renderThemeButtons();
+
+  // --- Helpers ---
   function escapeHTML(str) {
     return String(str ?? "")
       .replace(/&/g, "&amp;")
@@ -118,9 +148,9 @@
 
   function showToast(msg, kind = "info") {
     const styles = {
-      info: "bg-slate-100 border-slate-300 text-slate-800",
-      success: "bg-emerald-50 border-emerald-200 text-emerald-800",
-      error: "bg-rose-50 border-rose-200 text-rose-800",
+      info: "bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100",
+      success: "bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200",
+      error: "bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200",
     };
     els.toast.className = `mb-4 p-3.5 rounded-xl border text-sm font-medium shadow-sm flex items-center justify-between gap-3 ${styles[kind] || styles.info}`;
     els.toastText.textContent = msg;
@@ -152,10 +182,10 @@
 
   function statusBadgeHTML(status) {
     const map = {
-      DRAFT: "bg-slate-100 text-slate-700 border-slate-300",
-      SUBMITTED: "bg-amber-50 text-amber-800 border-amber-300",
-      APPROVED: "bg-emerald-50 text-emerald-800 border-emerald-300",
-      REJECTED: "bg-rose-50 text-rose-800 border-rose-300",
+      DRAFT: "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700",
+      SUBMITTED: "bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800",
+      APPROVED: "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800",
+      REJECTED: "bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border-rose-300 dark:border-rose-800",
     };
     const cls = map[status] || map.DRAFT;
     return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${cls}">${escapeHTML(status)}</span>`;
@@ -163,16 +193,18 @@
 
   function mathBadgeHTML(po) {
     if (po.calculated_total_paise === null || po.calculated_total_paise === undefined) {
-      return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200">No lines</span>`;
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">No lines</span>`;
     }
     if (po.totals_match) {
-      return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Matched ✓</span>`;
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">Matched ✓</span>`;
     }
-    return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">Mismatch !</span>`;
+    return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">Mismatch !</span>`;
   }
 
   function setLoggedOut() {
     state.user = null;
+    state.allowReset = false;
+    state.resetArmed = false;
     state.currentPO = null;
     els.topbar.classList.add("hidden");
     els.viewDashboard.classList.add("hidden");
@@ -180,15 +212,23 @@
     els.viewLogin.classList.remove("hidden");
   }
 
-  function setLoggedIn(user) {
+  function setLoggedIn(user, allowReset = false) {
     state.user = user;
+    state.allowReset = Boolean(allowReset);
+    state.resetArmed = false;
+
     const rolePills = [];
-    if (user.is_creator) rolePills.push(`<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold">Creator</span>`);
-    if (user.is_approver) rolePills.push(`<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold">Approver</span>`);
+    if (user.is_creator) rolePills.push(`<span class="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-[10px] font-semibold">Creator</span>`);
+    if (user.is_approver) rolePills.push(`<span class="px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[10px] font-semibold">Approver</span>`);
     els.userBadge.innerHTML = `
-      <div class="text-xs font-bold text-slate-900">${escapeHTML(user.username)}</div>
+      <div class="text-xs font-bold text-slate-900 dark:text-white">${escapeHTML(user.username)}</div>
       <div class="flex items-center justify-end gap-1 mt-0.5">${rolePills.join("")}</div>
     `;
+
+    const showReset = Boolean(state.allowReset && user.is_approver);
+    els.btnResetDemo.classList.toggle("hidden", !showReset);
+    els.btnResetDemoLabel.textContent = "Reset All POs";
+
     els.topbar.classList.remove("hidden");
     els.viewLogin.classList.add("hidden");
     state.activeTab = user.is_creator ? "my" : "queue";
@@ -198,7 +238,7 @@
   async function init() {
     try {
       const data = await apiFetch("/api/auth/me");
-      setLoggedIn(data.user);
+      setLoggedIn(data.user, data.allow_reset);
     } catch {
       setLoggedOut();
     }
@@ -217,7 +257,9 @@
       .map((t) => {
         const active = state.activeTab === t.id;
         return `<button data-tab="${t.id}" class="tab-btn px-3.5 py-1.5 text-xs font-semibold rounded-lg transition ${
-          active ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+          active
+            ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm"
+            : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
         }">${escapeHTML(t.label)}</button>`;
       })
       .join("");
@@ -251,19 +293,19 @@
       .reduce((acc, p) => acc + p.document_total_paise, 0);
 
     const cards = [
-      { label: "Visible POs", value: String(total), sub: "In current view", tone: "text-slate-900" },
-      { label: "Draft / Rejected", value: String(actionNeeded), sub: "Editable by creator", tone: "text-rose-700" },
-      { label: "Awaiting Decision", value: String(pending), sub: "In approval queue", tone: "text-amber-700" },
-      { label: "Approved Value", value: formatPaiseINR(approvedSum), sub: "Locked & verified", tone: "text-emerald-700" },
+      { label: "Visible POs", value: String(total), sub: "In current view", tone: "text-slate-900 dark:text-white" },
+      { label: "Draft / Rejected", value: String(actionNeeded), sub: "Editable by creator", tone: "text-rose-700 dark:text-rose-400" },
+      { label: "Awaiting Decision", value: String(pending), sub: "In approval queue", tone: "text-amber-700 dark:text-amber-400" },
+      { label: "Approved Value", value: formatPaiseINR(approvedSum), sub: "Locked & verified", tone: "text-emerald-700 dark:text-emerald-400" },
     ];
 
     els.dashboardKPIs.innerHTML = cards
       .map(
         (c) => `
-      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
-        <div class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">${escapeHTML(c.label)}</div>
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-4">
+        <div class="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">${escapeHTML(c.label)}</div>
         <div class="text-xl font-bold mt-1 ${c.tone} font-mono">${escapeHTML(c.value)}</div>
-        <div class="text-[11px] text-slate-400 mt-0.5">${escapeHTML(c.sub)}</div>
+        <div class="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">${escapeHTML(c.sub)}</div>
       </div>`
       )
       .join("");
@@ -295,20 +337,20 @@
       .map((po) => {
         const ownNote =
           state.user.is_approver && po.created_by === state.user.id && po.status === "SUBMITTED"
-            ? `<span class="block text-[10px] text-amber-700 font-medium">Own PO (locked from self-approve)</span>`
+            ? `<span class="block text-[10px] text-amber-700 dark:text-amber-400 font-medium">Own PO (locked from self-approve)</span>`
             : "";
         return `
-        <tr class="hover:bg-slate-50/80 transition cursor-pointer po-row" data-open-id="${escapeHTML(po.id)}">
-          <td class="px-4 py-3 font-semibold text-slate-900">${escapeHTML(po.po_number || "(Draft — unset)")}</td>
-          <td class="px-4 py-3 text-slate-600 font-mono text-xs">${escapeHTML(formatDateDDMMYYYY(po.po_date))}</td>
-          <td class="px-4 py-3 text-slate-700">${escapeHTML(po.vendor_name || "—")}</td>
-          <td class="px-4 py-3 text-slate-600">${escapeHTML(po.created_by_username || po.created_by)}${ownNote}</td>
-          <td class="px-4 py-3 text-right font-mono font-semibold text-slate-900">${escapeHTML(formatPaiseINR(po.document_total_paise))}</td>
+        <tr class="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition cursor-pointer po-row" data-open-id="${escapeHTML(po.id)}">
+          <td class="px-4 py-3 font-semibold text-slate-900 dark:text-white">${escapeHTML(po.po_number || "(Draft — unset)")}</td>
+          <td class="px-4 py-3 text-slate-600 dark:text-slate-300 font-mono text-xs">${escapeHTML(formatDateDDMMYYYY(po.po_date))}</td>
+          <td class="px-4 py-3 text-slate-700 dark:text-slate-200">${escapeHTML(po.vendor_name || "—")}</td>
+          <td class="px-4 py-3 text-slate-600 dark:text-slate-300">${escapeHTML(po.created_by_username || po.created_by)}${ownNote}</td>
+          <td class="px-4 py-3 text-right font-mono font-semibold text-slate-900 dark:text-white">${escapeHTML(formatPaiseINR(po.document_total_paise))}</td>
           <td class="px-4 py-3">${mathBadgeHTML(po)}</td>
-          <td class="px-4 py-3"><span class="px-2 py-0.5 text-[11px] font-medium rounded-md bg-slate-100 text-slate-700">${escapeHTML(po.extraction_method)}</span></td>
+          <td class="px-4 py-3"><span class="px-2 py-0.5 text-[11px] font-medium rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">${escapeHTML(po.extraction_method)}</span></td>
           <td class="px-4 py-3">${statusBadgeHTML(po.status)}</td>
           <td class="px-4 py-3 text-right">
-            <button data-open-id="${escapeHTML(po.id)}" class="open-po-btn px-3 py-1 text-xs font-semibold rounded-lg border border-slate-300 bg-white hover:bg-slate-900 hover:text-white transition">Review</button>
+            <button data-open-id="${escapeHTML(po.id)}" class="open-po-btn px-3 py-1 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-900 hover:text-white dark:hover:bg-amber-600 transition">Review</button>
           </td>
         </tr>`;
       })
@@ -381,15 +423,15 @@
           .map((step, i) => {
             const done = i < activeIdx || (status === "APPROVED" && step.id === "APPROVED");
             const current = i === activeIdx;
-            let badgeCls = "bg-slate-100 text-slate-500 border-slate-200";
+            let badgeCls = "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700";
             if (current && status === "REJECTED") badgeCls = "bg-rose-600 text-white border-rose-600";
-            else if (done || current) badgeCls = "bg-slate-900 text-white border-slate-900";
+            else if (done || current) badgeCls = "bg-slate-900 dark:bg-amber-600 text-white border-slate-900 dark:border-amber-600";
             return `
               <div class="flex items-center gap-2 text-xs">
                 <span class="w-5 h-5 rounded-full border flex items-center justify-center font-bold text-[10px] ${badgeCls}">${done && !current ? "✓" : i + 1}</span>
-                <span class="${current ? "font-bold text-slate-900" : "font-medium text-slate-500"}">${escapeHTML(step.label)}</span>
+                <span class="${current ? "font-bold text-slate-900 dark:text-white" : "font-medium text-slate-500 dark:text-slate-400"}">${escapeHTML(step.label)}</span>
               </div>
-              ${i < steps.length - 1 ? `<span class="hidden sm:inline text-slate-300">&rarr;</span>` : ""}
+              ${i < steps.length - 1 ? `<span class="hidden sm:inline text-slate-300 dark:text-slate-700">&rarr;</span>` : ""}
             `;
           })
           .join("")}
@@ -407,7 +449,7 @@
 
     els.detailBadges.innerHTML = `
       ${statusBadgeHTML(po.status)}
-      <span class="px-2.5 py-0.5 text-xs font-medium rounded-full bg-slate-100 text-slate-700 border border-slate-200">Source: ${escapeHTML(po.extraction_method)}</span>
+      <span class="px-2.5 py-0.5 text-xs font-medium rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">Source: ${escapeHTML(po.extraction_method)}</span>
     `;
     els.detailLockNote.textContent = canEdit ? "Editable (Draft / Rejected)" : "Read-only (Locked)";
 
@@ -466,21 +508,21 @@
 
     const hist = po.action_history || [];
     if (hist.length === 0) {
-      els.actionHistoryList.innerHTML = `<li class="text-slate-400">No recorded actions yet. Save draft to initialize audit log.</li>`;
+      els.actionHistoryList.innerHTML = `<li class="text-slate-400 dark:text-slate-500">No recorded actions yet. Save draft to initialize audit log.</li>`;
     } else {
       els.actionHistoryList.innerHTML = hist
         .map((h) => {
           const remarkHTML = h.remark
-            ? `<div class="mt-1.5 p-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-700">${escapeHTML(h.remark)}</div>`
+            ? `<div class="mt-1.5 p-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200">${escapeHTML(h.remark)}</div>`
             : "";
           const trans = h.from_status ? `${escapeHTML(h.from_status)} → ${escapeHTML(h.to_status)}` : escapeHTML(h.to_status);
           return `
-          <li class="relative border-l-2 border-slate-300 pl-3.5 py-0.5">
+          <li class="relative border-l-2 border-slate-300 dark:border-slate-700 pl-3.5 py-0.5">
             <div class="flex items-center justify-between gap-2">
-              <span class="font-bold text-slate-900">${escapeHTML(h.action)} <span class="font-normal text-slate-500">by ${escapeHTML(h.actor_username)}</span></span>
-              <span class="text-[11px] font-mono text-slate-400">${escapeHTML(formatTimestamp(h.created_at))}</span>
+              <span class="font-bold text-slate-900 dark:text-white">${escapeHTML(h.action)} <span class="font-normal text-slate-500 dark:text-slate-400">by ${escapeHTML(h.actor_username)}</span></span>
+              <span class="text-[11px] font-mono text-slate-400 dark:text-slate-500">${escapeHTML(formatTimestamp(h.created_at))}</span>
             </div>
-            <div class="text-[11px] text-slate-500 mt-0.5">${trans}</div>
+            <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">${trans}</div>
             ${remarkHTML}
           </li>`;
         })
@@ -491,14 +533,14 @@
   function renderAlerts(errors, warnings, extractionWarning) {
     const parts = [];
     if (extractionWarning && !warnings.some((w) => w.message === extractionWarning)) {
-      parts.push(`<div class="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium">${escapeHTML(extractionWarning)}</div>`);
+      parts.push(`<div class="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-medium">${escapeHTML(extractionWarning)}</div>`);
     }
     for (const w of warnings) {
-      parts.push(`<div class="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium">${escapeHTML(w.message)}</div>`);
+      parts.push(`<div class="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-medium">${escapeHTML(w.message)}</div>`);
     }
     if (errors.length > 0) {
       const items = errors.map((e) => `<li>${escapeHTML(e.message)}</li>`).join("");
-      parts.push(`<div class="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs"><p class="font-bold mb-1">Action blocked — fix the following:</p><ul class="list-disc pl-4 space-y-0.5">${items}</ul></div>`);
+      parts.push(`<div class="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200 text-xs"><p class="font-bold mb-1">Action blocked — fix the following:</p><ul class="list-disc pl-4 space-y-0.5">${items}</ul></div>`);
     }
     els.detailAlerts.innerHTML = parts.join("");
   }
@@ -526,17 +568,17 @@
     const expected = Math.round((Number(item.quantity) || 0) * (Number(item.unit_price_paise) || 0));
     const ok = item.quantity > 0 && item.unit_price_paise > 0 && Math.abs(expected - (Number(item.line_total_paise) || 0)) <= 100;
     if (ok) {
-      return `<span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 font-bold" title="Qty × Unit Price matches">✓</span>`;
+      return `<span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold" title="Qty × Unit Price matches">✓</span>`;
     }
     if (canEdit && item.quantity > 0 && item.unit_price_paise > 0) {
-      return `<button type="button" data-fix-idx="${idx}" class="fix-li-btn px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold hover:bg-rose-200" title="Set to ${escapeHTML(formatPaiseINR(expected))}">Fix</button>`;
+      return `<button type="button" data-fix-idx="${idx}" class="fix-li-btn px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 text-[10px] font-bold hover:bg-rose-200 dark:hover:bg-rose-900" title="Set to ${escapeHTML(formatPaiseINR(expected))}">Fix</button>`;
     }
-    return `<span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-100 text-rose-700 font-bold" title="Expected ${escapeHTML(formatPaiseINR(expected))}">!</span>`;
+    return `<span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 font-bold" title="Expected ${escapeHTML(formatPaiseINR(expected))}">!</span>`;
   }
 
   function renderLineItems(items, canEdit) {
     if (items.length === 0) {
-      els.lineItemsBody.innerHTML = `<tr><td colspan="7" class="px-2 py-5 text-center text-slate-400">No line items. Click "+ Add Row" to add items.</td></tr>`;
+      els.lineItemsBody.innerHTML = `<tr><td colspan="7" class="px-2 py-5 text-center text-slate-400 dark:text-slate-500">No line items. Click "+ Add Row" to add items.</td></tr>`;
       return;
     }
     els.lineItemsBody.innerHTML = items
@@ -544,13 +586,13 @@
         const dis = canEdit ? "" : "disabled";
         return `
         <tr>
-          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="sku" type="text" value="${escapeHTML(item.sku)}" ${dis} class="po-input li-input w-full rounded-lg border border-slate-300 px-2 py-1" /></td>
-          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="description" type="text" value="${escapeHTML(item.description)}" ${dis} class="po-input li-input w-full rounded-lg border border-slate-300 px-2 py-1" /></td>
-          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="quantity" type="number" step="any" value="${escapeHTML(item.quantity)}" ${dis} class="po-input li-input w-full rounded-lg border border-slate-300 px-2 py-1 text-right font-mono" /></td>
-          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="unit_price_paise" type="text" value="${escapeHTML(paiseToInput(item.unit_price_paise))}" ${dis} class="po-input li-input w-full rounded-lg border border-slate-300 px-2 py-1 text-right font-mono" /></td>
-          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="line_total_paise" type="text" value="${escapeHTML(paiseToInput(item.line_total_paise))}" ${dis} class="po-input li-input w-full rounded-lg border border-slate-300 px-2 py-1 text-right font-mono" /></td>
+          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="sku" type="text" value="${escapeHTML(item.sku)}" ${dis} class="po-input li-input w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1" /></td>
+          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="description" type="text" value="${escapeHTML(item.description)}" ${dis} class="po-input li-input w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1" /></td>
+          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="quantity" type="number" step="any" value="${escapeHTML(item.quantity)}" ${dis} class="po-input li-input w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1 text-right font-mono" /></td>
+          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="unit_price_paise" type="text" value="${escapeHTML(paiseToInput(item.unit_price_paise))}" ${dis} class="po-input li-input w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1 text-right font-mono" /></td>
+          <td class="px-1.5 py-1.5"><input data-idx="${idx}" data-col="line_total_paise" type="text" value="${escapeHTML(paiseToInput(item.line_total_paise))}" ${dis} class="po-input li-input w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1 text-right font-mono" /></td>
           <td class="px-1.5 py-1.5 text-center" data-check-idx="${idx}">${rowMathBadge(item, idx, canEdit)}</td>
-          <td class="px-1.5 py-1.5 text-center">${canEdit ? `<button data-remove-idx="${idx}" type="button" class="remove-li-btn text-rose-600 hover:text-rose-800 font-bold text-base">&times;</button>` : ""}</td>
+          <td class="px-1.5 py-1.5 text-center">${canEdit ? `<button data-remove-idx="${idx}" type="button" class="remove-li-btn text-rose-600 dark:text-rose-400 hover:text-rose-800 font-bold text-base">&times;</button>` : ""}</td>
         </tr>`;
       })
       .join("");
@@ -621,7 +663,7 @@
     if (items.length === 0) {
       els.calcTotalDisplay.textContent = "—";
       els.btnMatchLineSum.classList.add("hidden");
-      els.totalsMatchBadge.innerHTML = `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">Line items not checked</span>`;
+      els.totalsMatchBadge.innerHTML = `<span class="px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-semibold">Line items not checked</span>`;
       return;
     }
     const calcSum = items.reduce((acc, it) => acc + (Number(it.line_total_paise) || 0), 0);
@@ -630,9 +672,9 @@
     els.btnMatchLineSum.classList.toggle("hidden", !canEdit || matches);
 
     if (matches) {
-      els.totalsMatchBadge.innerHTML = `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">Totals Match ✓</span>`;
+      els.totalsMatchBadge.innerHTML = `<span class="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-semibold">Totals Match ✓</span>`;
     } else {
-      els.totalsMatchBadge.innerHTML = `<span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold">Totals Mismatch !</span>`;
+      els.totalsMatchBadge.innerHTML = `<span class="px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 font-semibold">Totals Mismatch !</span>`;
     }
   }
 
@@ -721,13 +763,41 @@
         }),
       });
       els.loginForm.reset();
-      setLoggedIn(data.user);
+      setLoggedIn(data.user, data.allow_reset);
     } catch (err) {
       els.loginError.textContent = err.message;
       els.loginError.classList.remove("hidden");
     } finally {
       els.btnLoginSubmit.disabled = false;
       els.btnLoginSubmit.textContent = "Sign in to Portal";
+    }
+  });
+
+  els.btnResetDemo.addEventListener("click", async () => {
+    if (!state.resetArmed) {
+      state.resetArmed = true;
+      els.btnResetDemoLabel.textContent = "Confirm Wipe All POs?";
+      clearTimeout(els.btnResetDemo._t);
+      els.btnResetDemo._t = setTimeout(() => {
+        state.resetArmed = false;
+        els.btnResetDemoLabel.textContent = "Reset All POs";
+      }, 5000);
+      return;
+    }
+    els.btnResetDemo.disabled = true;
+    els.btnResetDemoLabel.textContent = "Resetting...";
+    try {
+      const res = await apiFetch("/api/admin/reset", { method: "POST" });
+      state.resetArmed = false;
+      els.btnResetDemoLabel.textContent = "Reset All POs";
+      showToast(`Reset complete (${res.deleted_files || 0} PDFs removed).`, "success");
+      renderDashboard();
+    } catch (err) {
+      state.resetArmed = false;
+      els.btnResetDemoLabel.textContent = "Reset All POs";
+      showToast(err.message, "error");
+    } finally {
+      els.btnResetDemo.disabled = false;
     }
   });
 

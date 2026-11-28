@@ -585,6 +585,41 @@ func (s *POService) DeleteDraftPO(ctx context.Context, user domain.AuthUser, poI
 	return nil
 }
 
+// ResetAllDemoData wipes all POs, line items, action history, and stored PDFs when ALLOW_DEMO_RESET=true.
+// Keeps provisioned user accounts and active sessions intact.
+func (s *POService) ResetAllDemoData(ctx context.Context, user domain.AuthUser, allowReset bool) (int, error) {
+	if !allowReset || !user.IsApprover {
+		return 0, domain.ErrForbidden
+	}
+
+	var keys []string
+	err := s.tx.RunInTx(ctx, func(txCtx context.Context, repos TxRepos) error {
+		var err error
+		keys, err = repos.POs.ResetAllData(txCtx)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	deletedObjects := 0
+	if s.storage != nil && s.storage.IsConfigured() {
+		for _, k := range keys {
+			if delErr := s.storage.DeletePDF(ctx, k); delErr != nil {
+				if s.logger != nil {
+					s.logger.Warn("reset_storage_delete_failed", "key", k, "error", delErr.Error())
+				}
+			} else {
+				deletedObjects++
+			}
+		}
+	}
+	if s.logger != nil {
+		s.logger.Warn("demo_data_reset_executed", "actor", user.Username, "deleted_objects", deletedObjects)
+	}
+	return deletedObjects, nil
+}
+
 func (s *POService) enrichPOView(ctx context.Context, user domain.AuthUser, po *domain.PurchaseOrder, checks CheckResult) {
 	po.ValidationErrors = checks.Errors
 	po.ValidationWarnings = checks.Warnings

@@ -15,13 +15,14 @@ import (
 
 // POHandler exposes PO CRUD, submission, and approval/rejection HTTP endpoints.
 type POHandler struct {
-	poSvc  *service.POService
-	logger *slog.Logger
+	poSvc          *service.POService
+	allowDemoReset bool
+	logger         *slog.Logger
 }
 
 // NewPOHandler constructs a POHandler.
-func NewPOHandler(poSvc *service.POService, logger *slog.Logger) *POHandler {
-	return &POHandler{poSvc: poSvc, logger: logger}
+func NewPOHandler(poSvc *service.POService, allowDemoReset bool, logger *slog.Logger) *POHandler {
+	return &POHandler{poSvc: poSvc, allowDemoReset: allowDemoReset, logger: logger}
 }
 
 // List returns POs visible to the logged-in user.
@@ -236,4 +237,18 @@ func (h *POHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+// ResetDemo wipes all POs, line items, action history, and stored PDFs when ALLOW_DEMO_RESET=true.
+func (h *POHandler) ResetDemo(w http.ResponseWriter, r *http.Request) {
+	user, _ := middleware.GetAuthUser(r.Context())
+	deletedFiles, err := h.poSvc.ResetAllDemoData(r.Context(), user, h.allowDemoReset)
+	if err != nil {
+		handleServiceError(w, r, h.logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":        "reset_complete",
+		"deleted_files": deletedFiles,
+	})
 }

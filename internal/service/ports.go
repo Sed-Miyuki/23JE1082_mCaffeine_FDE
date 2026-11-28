@@ -33,6 +33,7 @@ type PORepository interface {
 	ExistsPONumber(ctx context.Context, poNumber string, excludePOID string) (bool, error)
 	UpdatePDF(ctx context.Context, poID, storageKey, filename string) error
 	DeleteDraft(ctx context.Context, poID, creatorID string) (bool, error)
+	ResetAllData(ctx context.Context) ([]string, error)
 	TransitionToSubmitted(ctx context.Context, poID, creatorID string, totalsMatch bool, calculatedTotalPaise *int64, warning string) (bool, error)
 	TransitionDecision(ctx context.Context, poID, approverID string, targetStatus domain.POStatus) (bool, error)
 }

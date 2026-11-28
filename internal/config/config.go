@@ -13,6 +13,7 @@ type Config struct {
 	Port                string
 	AppEnv              string
 	AutoMigrate         bool
+	AllowDemoReset      bool
 	DatabaseURL         string
 	DatabaseURLUnpooled string
 	AuthSecret          string
@@ -36,10 +37,12 @@ func Load() (Config, error) {
 	loadDotEnvIfUnset(".env")
 	loadDotEnvIfUnset(".env.local")
 
+	appEnv := getEnvOrDefault("APP_ENV", "development")
 	cfg := Config{
 		Port:                getEnvOrDefault("PORT", "8080"),
-		AppEnv:              getEnvOrDefault("APP_ENV", "development"),
+		AppEnv:              appEnv,
 		AutoMigrate:         getEnvBool("AUTO_MIGRATE", true),
+		AllowDemoReset:      getEnvBool("ALLOW_DEMO_RESET", appEnv != "production"),
 		DatabaseURL:         strings.TrimSpace(os.Getenv("DATABASE_URL")),
 		DatabaseURLUnpooled: strings.TrimSpace(os.Getenv("DATABASE_URL_UNPOOLED")),
 		AuthSecret:          strings.TrimSpace(os.Getenv("AUTH_SECRET")),

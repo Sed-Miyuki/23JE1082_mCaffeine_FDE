@@ -307,6 +307,20 @@ func (a *memRepoAdapter) DeleteDraft(_ context.Context, poID, creatorID string) 
 	return true, nil
 }
 
+func (a *memRepoAdapter) ResetAllData(_ context.Context) ([]string, error) {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	var keys []string
+	for _, po := range a.store.pos {
+		if po.PDFStorageKey != "" && po.PDFStorageKey != "manual-entry" {
+			keys = append(keys, po.PDFStorageKey)
+		}
+	}
+	a.store.pos = make(map[string]domain.PurchaseOrder)
+	a.store.history = make(map[string][]domain.ActionHistory)
+	return keys, nil
+}
+
 func (a *memRepoAdapter) TransitionToSubmitted(_ context.Context, poID, creatorID string, totalsMatch bool, calculatedTotalPaise *int64, warning string) (bool, error) {
 	a.store.mu.Lock()
 	defer a.store.mu.Unlock()
@@ -428,6 +442,10 @@ func (m *memStorage) DeletePDF(_ context.Context, objectKey string) error {
 }
 
 func setupTestServer(t *testing.T) (http.Handler, *memStore) {
+	return setupTestServerWithReset(t, false)
+}
+
+func setupTestServerWithReset(t *testing.T, allowReset bool) (http.Handler, *memStore) {
 	t.Helper()
 	store := newMemStore()
 	base := &memRepoAdapter{store: store}
@@ -464,8 +482,8 @@ func setupTestServer(t *testing.T) (http.Handler, *memStore) {
 		logger,
 		authSvc,
 		handler.NewHealthHandler(nil, logger),
-		handler.NewAuthHandler(authSvc, false, logger),
-		handler.NewPOHandler(poSvc, logger),
+		handler.NewAuthHandler(authSvc, false, allowReset, logger),
+		handler.NewPOHandler(poSvc, allowReset, logger),
 		handler.NewUIHandler(),
 	)
 	return router, store
@@ -990,5 +1008,42 @@ func TestDeleteDraftPO(t *testing.T) {
 	_ = doReq(h, http.MethodPost, "/api/pos/"+resp2.PurchaseOrder.ID+"/submit", c1, nil)
 	if r := doReq(h, http.MethodDelete, "/api/pos/"+resp2.PurchaseOrder.ID, c1, nil); r.Code != http.StatusConflict {
 		t.Fatalf("expected 409 deleting SUBMITTED PO, got %d", r.Code)
+	}
+}
+
+func TestAdminResetGating(t *testing.T) {
+	// 1. Disabled by default (production safe): even approver1 gets 403
+	hDisabled, _ := setupTestServerWithReset(t, false)
+	a1Disabled := loginUser(t, hDisabled, "approver1", "Pass@123").accessCookie
+	if rec := doReq(hDisabled, http.MethodPost, "/api/admin/reset", a1Disabled, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when ALLOW_DEMO_RESET=false, got %d", rec.Code)
+	}
+
+	// 2. Enabled (ALLOW_DEMO_RESET=true): creator1 gets 403, approver1 resets all POs -> 200
+	hEnabled, _ := setupTestServerWithReset(t, true)
+	c1 := loginUser(t, hEnabled, "creator1", "Pass@123").accessCookie
+	a1 := loginUser(t, hEnabled, "approver1", "Pass@123").accessCookie
+
+	_ = doReq(hEnabled, http.MethodPost, "/api/pos", c1, map[string]any{
+		"po_number":            "PO-RST-001",
+		"po_date":              "2026-11-20",
+		"vendor_name":          "Test Vendor",
+		"document_total_paise": 10000,
+	})
+
+	if rec := doReq(hEnabled, http.MethodPost, "/api/admin/reset", c1, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for creator1 calling admin reset, got %d", rec.Code)
+	}
+	if rec := doReq(hEnabled, http.MethodPost, "/api/admin/reset", a1, nil); rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for approver1 calling admin reset, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	listRec := doReq(hEnabled, http.MethodGet, "/api/pos", c1, nil)
+	var listResp struct {
+		PurchaseOrders []domain.PurchaseOrder `json:"purchase_orders"`
+	}
+	_ = json.Unmarshal(listRec.Body.Bytes(), &listResp)
+	if len(listResp.PurchaseOrders) != 0 {
+		t.Fatalf("expected 0 POs after reset, got %d", len(listResp.PurchaseOrders))
 	}
 }

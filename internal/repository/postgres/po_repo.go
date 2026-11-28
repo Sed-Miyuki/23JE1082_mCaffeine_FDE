@@ -379,6 +379,29 @@ func (r *PORepo) TransitionDecision(ctx context.Context, poID, approverID string
 	return tag.RowsAffected() == 1, nil
 }
 
+func (r *PORepo) ResetAllData(ctx context.Context) ([]string, error) {
+	rows, err := r.db.Query(ctx, `SELECT pdf_storage_key FROM purchase_orders WHERE pdf_storage_key <> '' AND pdf_storage_key <> 'manual-entry'`)
+	if err != nil {
+		return nil, fmt.Errorf("list pdf storage keys for reset: %w", err)
+	}
+	var keys []string
+	for rows.Next() {
+		var k string
+		if scanErr := rows.Scan(&k); scanErr == nil {
+			keys = append(keys, k)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate storage keys: %w", err)
+	}
+
+	if _, err := r.db.Exec(ctx, `TRUNCATE TABLE po_action_history, po_line_items, purchase_orders RESTART IDENTITY CASCADE`); err != nil {
+		return nil, fmt.Errorf("truncate purchase orders: %w", err)
+	}
+	return keys, nil
+}
+
 type rowScanner interface {
 	Scan(dest ...any) error
 }

@@ -12,6 +12,8 @@ services:
         value: production
       - key: AUTO_MIGRATE
         value: "true"
+      - key: ALLOW_DEMO_RESET
+        value: "false"
       - key: COOKIE_SECURE
         value: "true"
       - key: AUTH_SECRET

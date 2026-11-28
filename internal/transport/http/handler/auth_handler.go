@@ -11,17 +11,19 @@ import (
 
 // AuthHandler handles login, token refresh, logout, and current-user endpoints.
 type AuthHandler struct {
-	authSvc      *service.AuthService
-	cookieSecure bool
-	logger       *slog.Logger
+	authSvc        *service.AuthService
+	cookieSecure   bool
+	allowDemoReset bool
+	logger         *slog.Logger
 }
 
 // NewAuthHandler constructs an AuthHandler.
-func NewAuthHandler(authSvc *service.AuthService, cookieSecure bool, logger *slog.Logger) *AuthHandler {
+func NewAuthHandler(authSvc *service.AuthService, cookieSecure, allowDemoReset bool, logger *slog.Logger) *AuthHandler {
 	return &AuthHandler{
-		authSvc:      authSvc,
-		cookieSecure: cookieSecure,
-		logger:       logger,
+		authSvc:        authSvc,
+		cookieSecure:   cookieSecure,
+		allowDemoReset: allowDemoReset,
+		logger:         logger,
 	}
 }
 
@@ -59,7 +61,12 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.setTokenCookies(w, pair)
-	writeJSON(w, http.StatusOK, pair)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user":          pair.User,
+		"access_token":  pair.AccessToken,
+		"refresh_token": pair.RefreshToken,
+		"allow_reset":   h.allowDemoReset,
+	})
 }
 
 // Refresh rotates a valid DB-backed refresh token and issues a fresh Access JWT + Refresh Token.
@@ -82,7 +89,12 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.setTokenCookies(w, pair)
-	writeJSON(w, http.StatusOK, pair)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user":          pair.User,
+		"access_token":  pair.AccessToken,
+		"refresh_token": pair.RefreshToken,
+		"allow_reset":   h.allowDemoReset,
+	})
 }
 
 // Logout revokes the current refresh token in the database and clears auth cookies.
@@ -127,7 +139,10 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": user})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user":        user,
+		"allow_reset": h.allowDemoReset,
+	})
 }
 
 func (h *AuthHandler) setTokenCookies(w http.ResponseWriter, pair *service.TokenPair) {

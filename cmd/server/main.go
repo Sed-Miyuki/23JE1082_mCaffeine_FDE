@@ -93,8 +93,8 @@ func main() {
 	poSvc := service.NewPOService(poRepo, historyRepo, txRunner, objStorage, logger)
 
 	healthHandler := handler.NewHealthHandler(pool, logger)
-	authHandler := handler.NewAuthHandler(authSvc, cfg.CookieSecure, logger)
-	poHandler := handler.NewPOHandler(poSvc, logger)
+	authHandler := handler.NewAuthHandler(authSvc, cfg.CookieSecure, cfg.AllowDemoReset, logger)
+	poHandler := handler.NewPOHandler(poSvc, cfg.AllowDemoReset, logger)
 	uiHandler := handler.NewUIHandler()
 
 	router := httptransport.NewRouter(logger, authSvc, healthHandler, authHandler, poHandler, uiHandler)
