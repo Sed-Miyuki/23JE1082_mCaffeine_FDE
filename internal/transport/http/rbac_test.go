@@ -11,6 +11,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -820,5 +822,94 @@ func TestPDFStorageAttachmentAndEmbeddedUI(t *testing.T) {
 	_ = json.Unmarshal(attachRec.Body.Bytes(), &aResp)
 	if !strings.HasPrefix(aResp.PurchaseOrder.PDFSignedURL, "https://storage.example.test/signed/") {
 		t.Fatalf("expected signed URL, got %q", aResp.PurchaseOrder.PDFSignedURL)
+	}
+}
+
+func TestUploadSamplePDFsWorkflow(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	sample1Path := filepath.Join(root, "sample_1_digital.pdf")
+	if _, err := os.Stat(sample1Path); os.IsNotExist(err) {
+		t.Skip("sample PDFs not present")
+	}
+
+	h, _ := setupTestServer(t)
+	c1 := loginUser(t, h, "creator1", "Pass@123").accessCookie
+	c2 := loginUser(t, h, "creator2", "Pass@123").accessCookie
+	a1 := loginUser(t, h, "approver1", "Pass@123").accessCookie
+
+	readSample := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		return b
+	}
+
+	// Approver cannot upload PDF (403)
+	if rec := doMultipartUpload(h, "/api/pos/upload", a1, "sample_1_digital.pdf", readSample("sample_1_digital.pdf")); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for approver uploading PDF, got %d", rec.Code)
+	}
+
+	// 1. Upload sample_1_digital.pdf -> DRAFT with 5 items, totals_match=true, signed URL
+	up1 := doMultipartUpload(h, "/api/pos/upload", c1, "sample_1_digital.pdf", readSample("sample_1_digital.pdf"))
+	if up1.Code != http.StatusCreated {
+		t.Fatalf("upload sample_1 failed: %d %s", up1.Code, up1.Body.String())
+	}
+	var resp1 struct {
+		PurchaseOrder domain.PurchaseOrder `json:"purchase_order"`
+	}
+	_ = json.Unmarshal(up1.Body.Bytes(), &resp1)
+	if resp1.PurchaseOrder.PONumber == nil || *resp1.PurchaseOrder.PONumber != "PO-2026-001" {
+		t.Fatalf("unexpected PO number: %v", resp1.PurchaseOrder.PONumber)
+	}
+	if !resp1.PurchaseOrder.TotalsMatch || len(resp1.PurchaseOrder.LineItems) != 5 {
+		t.Fatalf("expected totals_match=true and 5 line items, got match=%v count=%d", resp1.PurchaseOrder.TotalsMatch, len(resp1.PurchaseOrder.LineItems))
+	}
+	if resp1.PurchaseOrder.PDFSignedURL == "" {
+		t.Fatalf("expected signed URL on uploaded PO")
+	}
+
+	// 2. Upload sample_2_mismatch.pdf -> DRAFT flagged with PO math mismatch; submit blocked (422)
+	up2 := doMultipartUpload(h, "/api/pos/upload", c1, "sample_2_mismatch.pdf", readSample("sample_2_mismatch.pdf"))
+	if up2.Code != http.StatusCreated {
+		t.Fatalf("upload sample_2 failed: %d %s", up2.Code, up2.Body.String())
+	}
+	var resp2 struct {
+		PurchaseOrder domain.PurchaseOrder `json:"purchase_order"`
+	}
+	_ = json.Unmarshal(up2.Body.Bytes(), &resp2)
+	if resp2.PurchaseOrder.TotalsMatch || len(resp2.PurchaseOrder.ValidationErrors) == 0 {
+		t.Fatalf("expected sample_2 totals_match=false and validation errors")
+	}
+	if rec := doReq(h, http.MethodPost, "/api/pos/"+resp2.PurchaseOrder.ID+"/submit", c1, nil); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 submitting mismatched PO, got %d", rec.Code)
+	}
+
+	// 3. Upload sample_3_resent.pdf by creator2 -> 409 duplicate without leaking creator1 info
+	up3 := doMultipartUpload(h, "/api/pos/upload", c2, "sample_3_resent.pdf", readSample("sample_3_resent.pdf"))
+	if up3.Code != http.StatusConflict {
+		t.Fatalf("expected 409 duplicate on sample_3, got %d: %s", up3.Code, up3.Body.String())
+	}
+	if strings.Contains(up3.Body.String(), "creator1") || strings.Contains(up3.Body.String(), "ABC Industries") {
+		t.Fatalf("duplicate upload leaked owner/PO details: %s", up3.Body.String())
+	}
+
+	// 4. Upload sample_4_garbled.pdf -> DRAFT with extraction_method=manual, empty fields (no garbage), signed URL intact
+	up4 := doMultipartUpload(h, "/api/pos/upload", c2, "sample_4_garbled.pdf", readSample("sample_4_garbled.pdf"))
+	if up4.Code != http.StatusCreated {
+		t.Fatalf("upload sample_4 failed: %d %s", up4.Code, up4.Body.String())
+	}
+	var resp4 struct {
+		PurchaseOrder domain.PurchaseOrder `json:"purchase_order"`
+	}
+	_ = json.Unmarshal(up4.Body.Bytes(), &resp4)
+	if resp4.PurchaseOrder.ExtractionMethod != domain.ExtractionManual {
+		t.Fatalf("expected extraction_method=manual for sample_4, got %s", resp4.PurchaseOrder.ExtractionMethod)
+	}
+	if resp4.PurchaseOrder.PONumber != nil || resp4.PurchaseOrder.VendorName != nil {
+		t.Fatalf("expected empty fields (no garbage) for sample_4, got po=%v vendor=%v", resp4.PurchaseOrder.PONumber, resp4.PurchaseOrder.VendorName)
+	}
+	if resp4.PurchaseOrder.ExtractionWarning == "" || resp4.PurchaseOrder.PDFSignedURL == "" {
+		t.Fatalf("expected clear warning and signed PDF URL for manual entry on sample_4")
 	}
 }

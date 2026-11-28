@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"pep-po-tool/internal/domain"
+	"pep-po-tool/internal/pdf"
 )
 
 const MaxPDFSizeBytes = 5 * 1024 * 1024 // 5 MB
@@ -135,6 +136,73 @@ func (s *POService) CreatePO(ctx context.Context, user domain.AuthUser, input PO
 
 	s.enrichPOView(ctx, user, created, checks)
 	return created, nil
+}
+
+// UploadPDFAndCreatePO extracts fields from a digital PDF (or flags scans/garbled PDFs for manual entry),
+// stores the original PDF in object storage, and creates a DRAFT PO inside an ACID transaction.
+func (s *POService) UploadPDFAndCreatePO(ctx context.Context, user domain.AuthUser, filename string, data []byte) (*domain.PurchaseOrder, error) {
+	if !user.IsCreator {
+		return nil, domain.ErrForbidden
+	}
+	if len(data) == 0 || len(data) > MaxPDFSizeBytes {
+		return nil, fmt.Errorf("%w: PDF must be between 1 byte and 5 MB", domain.ErrBadRequest)
+	}
+	if !bytes.HasPrefix(data, []byte("%PDF-")) {
+		return nil, fmt.Errorf("%w: uploaded file is not a valid PDF", domain.ErrBadRequest)
+	}
+	if s.storage == nil || !s.storage.IsConfigured() {
+		return nil, fmt.Errorf("object storage is not configured")
+	}
+
+	text, err := pdf.ExtractLayoutText(ctx, data)
+	var parsed pdf.ParsedPO
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("pdf_text_extraction_failed", "filename", sanitizePDFFilename(filename), "error", err.Error())
+		}
+		parsed = pdf.ParsedPO{
+			ExtractionMethod:  domain.ExtractionManual,
+			ExtractionWarning: "Could not read text layer from PDF. Please enter the PO details manually.",
+			LineItems:         []domain.LineItem{},
+		}
+	} else if readable, reason := pdf.CheckReadability(text); !readable {
+		parsed = pdf.ParsedPO{
+			ExtractionMethod:  domain.ExtractionManual,
+			ExtractionWarning: reason,
+			LineItems:         []domain.LineItem{},
+		}
+	} else {
+		parsed = pdf.ParseDigitalPOText(text)
+	}
+
+	// Stop duplicate POs before uploading a redundant file to object storage
+	if parsed.PONumber != nil {
+		dup, dupErr := s.pos.ExistsPONumber(ctx, *parsed.PONumber, "")
+		if dupErr != nil {
+			return nil, dupErr
+		}
+		if dup {
+			return nil, domain.ErrDuplicatePO
+		}
+	}
+
+	safeName := sanitizePDFFilename(filename)
+	storageKey := fmt.Sprintf("pos/%s/uploads/%s.pdf", user.ID, randomHexString(10))
+	if err := s.storage.UploadPDF(ctx, storageKey, data, "application/pdf"); err != nil {
+		return nil, fmt.Errorf("upload pdf to object storage: %w", err)
+	}
+
+	return s.CreatePO(ctx, user, POInput{
+		PONumber:           parsed.PONumber,
+		PODate:             parsed.PODate,
+		VendorName:         parsed.VendorName,
+		DocumentTotalPaise: parsed.DocumentTotalPaise,
+		ExtractionMethod:   string(parsed.ExtractionMethod),
+		ExtractionWarning:  parsed.ExtractionWarning,
+		PDFStorageKey:      storageKey,
+		PDFFilename:        safeName,
+		LineItems:          parsed.LineItems,
+	})
 }
 
 // ListPOs lists POs visible to user based on role and optional scope ("my", "queue", or "").

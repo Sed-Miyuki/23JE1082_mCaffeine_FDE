@@ -51,6 +51,7 @@ func NewRouter(
 		r.Get("/{id}", poHandler.Get)
 
 		r.With(middleware.RequireCreator).Post("/", poHandler.Create)
+		r.With(middleware.RequireCreator).Post("/upload", poHandler.UploadPDF)
 		r.With(middleware.RequireCreator).Put("/{id}", poHandler.Update)
 		r.With(middleware.RequireCreator).Post("/{id}/pdf", poHandler.AttachPDF)
 		r.With(middleware.RequireCreator).Post("/{id}/submit", poHandler.Submit)

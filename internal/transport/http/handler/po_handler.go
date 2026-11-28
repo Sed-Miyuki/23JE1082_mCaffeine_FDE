@@ -185,3 +185,43 @@ func (h *POHandler) AttachPDF(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"purchase_order": po})
 }
+
+// UploadPDF handles POST /api/pos/upload: extracts digital PO fields, saves PDF to object storage, and creates a DRAFT PO.
+func (h *POHandler) UploadPDF(w http.ResponseWriter, r *http.Request) {
+	user, _ := middleware.GetAuthUser(r.Context())
+
+	r.Body = http.MaxBytesReader(w, r.Body, service.MaxPDFSizeBytes+1024*64)
+	if err := r.ParseMultipartForm(service.MaxPDFSizeBytes + 1024*64); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "PDF file must be 5 MB or smaller"})
+			return
+		}
+		handleServiceError(w, r, h.logger, domain.ErrBadRequest)
+		return
+	}
+
+	file, hdr, err := r.FormFile("file")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Missing 'file' field in multipart upload"})
+		return
+	}
+	defer file.Close()
+
+	data, err := io.ReadAll(io.LimitReader(file, service.MaxPDFSizeBytes+1))
+	if err != nil {
+		handleServiceError(w, r, h.logger, err)
+		return
+	}
+	if len(data) > service.MaxPDFSizeBytes {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "PDF file must be 5 MB or smaller"})
+		return
+	}
+
+	po, err := h.poSvc.UploadPDFAndCreatePO(r.Context(), user, hdr.Filename, data)
+	if err != nil {
+		handleServiceError(w, r, h.logger, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"purchase_order": po})
+}
