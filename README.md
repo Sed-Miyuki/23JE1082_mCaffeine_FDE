@@ -23,7 +23,7 @@ Seeded idempotently via `go run ./cmd/seed`:
 ## 2. Implemented Scope (Core A + Core B + Part 1 L1 & L2)
 
 - **Core A (Compulsory)**: `bcrypt` login, short-lived HS256 Access JWT (`pep_access` `HttpOnly` cookie / `Bearer`) + DB-backed revocable/rotating Refresh Tokens (`pep_refresh`), server-side RBAC middlewares + ownership/separation-of-duties checks, atomic state transitions (`DRAFT → SUBMITTED → APPROVED | REJECTED → SUBMITTED`), and append-only `po_action_history`.
-- **Core B (Compulsory)**: Dockerized Go monolith, hosted PostgreSQL (Neon) with versioned SQL migrations (`migrations/`), `UNIQUE` PO number constraint, private PDF object storage (Supabase Storage) with 5-minute signed URLs, `/health` DB readiness check, timestamped `log/slog` JSON logs (no stack traces to clients), and `.env.example`.
+- **Core B (Compulsory)**: Dockerized Go monolith, hosted PostgreSQL (Neon — pooled `DATABASE_URL` for runtime + direct `DATABASE_URL_UNPOOLED` for migrations) with versioned SQL migrations (`migrations/`), `UNIQUE` PO number constraint, private PDF object storage (**Neon Object Storage** private `uploads` bucket via path-style SigV4 S3, with Supabase Storage fallback) with 5-minute presigned URLs, `/health` DB readiness check, timestamped `log/slog` JSON logs (no stack traces to clients), and `.env.example`.
 - **Part 1 — L1 & L2 Working**:
   - **L1**: Digital PDF upload (≤ 5 MB) → layout-preserving text extraction (`pdftotext -layout`) → header (`po_number`, `po_date`, `vendor_name`), `document_total`, math & duplicate checks, editable review form, `extraction_method` saved & shown.
   - **L2**: Line-item table parsing (`sku`, `description`, `quantity`, `unit_price`, `line_total`) including wrapped multi-line descriptions (`MC-027`).
@@ -40,10 +40,10 @@ flowchart LR
         MW -->|"RequireAuth (401) / RequireRole (403)"| H["HTTP Handlers"]
         H --> S["POService & AuthService"]
         S -->|"pdftotext -layout (stdin/stdout)"| PDF["PDF Extractor, Garble Check & Parser"]
-        S -->|"Upload & Sign"| ST["Supabase Storage Client"]
+        S -->|"Upload & Presign (SigV4)"| ST["Neon Object Storage (S3 Client)"]
         S -->|"ACID TxManager (pgx.Tx)"| REPO["Postgres Repositories"]
     end
-    ST -->|"HTTPS"| OBJ[("Supabase Private Bucket")]
+    ST -->|"HTTPS (Path-style S3)"| OBJ[("Neon Private Bucket (uploads)")]
     REPO -->|"pgxpool"| DB[("Neon PostgreSQL")]
 ```
 
@@ -51,7 +51,7 @@ flowchart LR
 1. **Browser** sends a `multipart/form-data` PDF (≤ 5 MB) with the `pep_access` `HttpOnly` cookie.
 2. **Backend (`RequireAuth` → `RequireCreator` → `POHandler.UploadPDF`)** verifies the HS256 JWT (`401` if invalid/expired), checks `IsCreator` (`403` if approver-only), and enforces `<= 5 MB` + `%PDF-` magic header.
 3. **PDF Engine (`internal/pdf`)** pipes PDF bytes into `pdftotext -layout - -` in memory (no temp files), checks text readability (`CheckReadability`), and parses header/line items/total (`ParseDigitalPOText`). If the text layer is garbled/scanned (`sample_4_garbled.pdf`), it cleanly switches to `extraction_method = "manual"` with empty fields.
-4. **Duplicate Guard & Object Storage (`internal/storage`)**: If a `po_number` was extracted and already exists in Postgres, `UploadPDFAndCreatePO` immediately aborts with `409` without uploading a redundant file or leaking owner details. Otherwise it uploads the raw PDF to Supabase Storage under `pos/{userId}/uploads/{rand}.pdf`.
+4. **Duplicate Guard & Object Storage (`internal/storage`)**: If a `po_number` was extracted and already exists in Postgres, `UploadPDFAndCreatePO` immediately aborts with `409` without uploading a redundant file or leaking owner details. Otherwise it uploads the raw PDF to the Neon Object Storage private `uploads` bucket under `pos/{userId}/uploads/{rand}.pdf` via path-style AWS SigV4 `PUT`.
 5. **Database (`TxManager.WithTx`)** atomically inserts into `purchase_orders` (where `uq_purchase_orders_po_number_normalized` enforces uniqueness at the DB level), `po_line_items`, and `po_action_history ('CREATED')`, then generates a 5-minute signed PDF URL and returns `201 Created` with any highlighted validation errors/warnings.
 
 ---

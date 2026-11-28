@@ -6,21 +6,21 @@ import (
 	"strings"
 
 	"github.com/golang-migrate/migrate/v4"
-	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5"
+	pgx5 "github.com/golang-migrate/migrate/v4/database/pgx/v5"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"pep-po-tool/migrations"
 )
 
 // RunMigrations applies all pending up migrations embedded in migrations.Files.
 func RunMigrations(databaseURL string) error {
-	m, err := newMigrator(databaseURL)
+	m, cleanup, err := newMigrator(databaseURL)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		_, _ = m.Close()
-	}()
+	defer cleanup()
 
 	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		return fmt.Errorf("apply migrations: %w", err)
@@ -30,13 +30,11 @@ func RunMigrations(databaseURL string) error {
 
 // RollbackOne steps back the most recent migration.
 func RollbackOne(databaseURL string) error {
-	m, err := newMigrator(databaseURL)
+	m, cleanup, err := newMigrator(databaseURL)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		_, _ = m.Close()
-	}()
+	defer cleanup()
 
 	if err := m.Steps(-1); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		return fmt.Errorf("rollback migration: %w", err)
@@ -46,13 +44,11 @@ func RollbackOne(databaseURL string) error {
 
 // MigrationVersion returns the current schema version and dirty flag.
 func MigrationVersion(databaseURL string) (uint, bool, error) {
-	m, err := newMigrator(databaseURL)
+	m, cleanup, err := newMigrator(databaseURL)
 	if err != nil {
 		return 0, false, err
 	}
-	defer func() {
-		_, _ = m.Close()
-	}()
+	defer cleanup()
 
 	version, dirty, err := m.Version()
 	if errors.Is(err, migrate.ErrNilVersion) {
@@ -61,31 +57,38 @@ func MigrationVersion(databaseURL string) (uint, bool, error) {
 	return version, dirty, err
 }
 
-func newMigrator(databaseURL string) (*migrate.Migrate, error) {
+func newMigrator(databaseURL string) (*migrate.Migrate, func(), error) {
 	if strings.TrimSpace(databaseURL) == "" {
-		return nil, fmt.Errorf("DATABASE_URL is required for migrations")
+		return nil, func() {}, fmt.Errorf("DATABASE_URL is required for migrations")
+	}
+
+	connCfg, err := pgx.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, func() {}, fmt.Errorf("parse migration database URL: %w", err)
+	}
+	configurePGXConn(connCfg)
+
+	sqlDB := stdlib.OpenDB(*connCfg)
+	dbDriver, err := pgx5.WithInstance(sqlDB, &pgx5.Config{})
+	if err != nil {
+		_ = sqlDB.Close()
+		return nil, func() {}, fmt.Errorf("create pgx5 migration driver: %w", err)
 	}
 
 	sourceDriver, err := iofs.New(migrations.Files, ".")
 	if err != nil {
-		return nil, fmt.Errorf("create iofs migration source: %w", err)
+		_ = dbDriver.Close()
+		return nil, func() {}, fmt.Errorf("create iofs migration source: %w", err)
 	}
 
-	pgxURL := toPgx5URL(databaseURL)
-	m, err := migrate.NewWithSourceInstance("iofs", sourceDriver, pgxURL)
+	m, err := migrate.NewWithInstance("iofs", sourceDriver, "pgx5", dbDriver)
 	if err != nil {
-		return nil, fmt.Errorf("create migrator: %w", err)
+		_ = dbDriver.Close()
+		return nil, func() {}, fmt.Errorf("create migrator: %w", err)
 	}
-	return m, nil
-}
 
-func toPgx5URL(raw string) string {
-	switch {
-	case strings.HasPrefix(raw, "postgres://"):
-		return "pgx5://" + strings.TrimPrefix(raw, "postgres://")
-	case strings.HasPrefix(raw, "postgresql://"):
-		return "pgx5://" + strings.TrimPrefix(raw, "postgresql://")
-	default:
-		return raw
+	cleanup := func() {
+		_, _ = m.Close()
 	}
+	return m, cleanup, nil
 }

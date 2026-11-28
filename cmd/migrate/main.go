@@ -20,22 +20,23 @@ func main() {
 		os.Exit(1)
 	}
 
+	migURL := cfg.MigrationDatabaseURL()
 	cmd := os.Args[1]
 	switch cmd {
 	case "up":
-		if err := db.RunMigrations(cfg.DatabaseURL); err != nil {
+		if err := db.RunMigrations(migURL); err != nil {
 			fmt.Fprintf(os.Stderr, "migration up failed: %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Println("migrations applied successfully")
 	case "down":
-		if err := db.RollbackOne(cfg.DatabaseURL); err != nil {
+		if err := db.RollbackOne(migURL); err != nil {
 			fmt.Fprintf(os.Stderr, "migration down failed: %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Println("rolled back one migration")
 	case "version":
-		v, dirty, err := db.MigrationVersion(cfg.DatabaseURL)
+		v, dirty, err := db.MigrationVersion(migURL)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "migration version failed: %v\n", err)
 			os.Exit(1)

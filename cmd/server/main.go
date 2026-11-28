@@ -36,14 +36,18 @@ func main() {
 	defer stop()
 
 	var pool *pgxpool.Pool
-	if cfg.DatabaseURL != "" {
-		pool, err = db.NewPool(ctx, cfg.DatabaseURL)
+	runtimeDBURL := cfg.DatabaseURL
+	if runtimeDBURL == "" {
+		runtimeDBURL = cfg.DatabaseURLUnpooled
+	}
+	if runtimeDBURL != "" {
+		pool, err = db.NewPool(ctx, runtimeDBURL)
 		if err != nil {
 			logger.Error("db_pool_init_failed", "error", err.Error())
 		} else {
 			defer pool.Close()
 			if cfg.AutoMigrate {
-				if migErr := db.RunMigrations(cfg.DatabaseURL); migErr != nil {
+				if migErr := db.RunMigrations(cfg.MigrationDatabaseURL()); migErr != nil {
 					logger.Error("auto_migrate_failed", "error", migErr.Error())
 				} else {
 					logger.Info("migrations_applied")
@@ -58,9 +62,21 @@ func main() {
 		logger.Warn("auth_secret_ephemeral", "message", "AUTH_SECRET not set; using ephemeral key for development")
 	}
 
-	supabaseStorage := storage.NewSupabaseStorage(cfg.SupabaseURL, cfg.SupabaseServiceKey, cfg.SupabaseBucket)
-	if !supabaseStorage.IsConfigured() {
-		logger.Warn("object_storage_unconfigured", "message", "SUPABASE_URL/SUPABASE_SERVICE_KEY not set; PDF upload disabled")
+	var objStorage service.ObjectStorage
+	switch {
+	case cfg.IsS3Configured():
+		s3Client, s3Err := storage.NewS3Storage(cfg.AWSEndpointURLS3, cfg.AWSRegion, cfg.AWSAccessKeyID, cfg.AWSSecretAccessKey, cfg.S3Bucket)
+		if s3Err != nil {
+			logger.Error("s3_storage_init_failed", "error", s3Err.Error())
+			os.Exit(1)
+		}
+		objStorage = s3Client
+		logger.Info("object_storage_configured", "provider", "neon_s3", "bucket", cfg.S3Bucket, "region", cfg.AWSRegion)
+	case cfg.SupabaseURL != "" && cfg.SupabaseServiceKey != "":
+		objStorage = storage.NewSupabaseStorage(cfg.SupabaseURL, cfg.SupabaseServiceKey, cfg.SupabaseBucket)
+		logger.Info("object_storage_configured", "provider", "supabase", "bucket", cfg.SupabaseBucket)
+	default:
+		logger.Warn("object_storage_unconfigured", "message", "Neither AWS_ENDPOINT_URL_S3 nor SUPABASE_URL is set; PDF upload disabled")
 	}
 
 	userRepo := postgres.NewUserRepo(pool)
@@ -74,7 +90,7 @@ func main() {
 		logger.Error("auth_service_init_failed", "error", err.Error())
 		os.Exit(1)
 	}
-	poSvc := service.NewPOService(poRepo, historyRepo, txRunner, supabaseStorage, logger)
+	poSvc := service.NewPOService(poRepo, historyRepo, txRunner, objStorage, logger)
 
 	healthHandler := handler.NewHealthHandler(pool, logger)
 	authHandler := handler.NewAuthHandler(authSvc, cfg.CookieSecure, logger)

@@ -1,7 +1,10 @@
 # Local env & secrets
 .env
+.env.local
 .env.*
 !.env.example
+.neon
+node_modules/
 
 # Binaries & build outputs
 /bin/
@@ -19,3 +22,10 @@ coverage.out
 PEP Brands FDE Technical Assignment.pdf
 sample_*.pdf
 *.pdf
+
+# Problem statement & sample PDFs
+PEP Brands FDE Technical Assignment.pdf
+sample_*.pdf
+*.pdf
+.neon
+node_modules/

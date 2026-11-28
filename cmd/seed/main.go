@@ -26,18 +26,22 @@ func main() {
 		fmt.Fprintf(os.Stderr, "config error: %v\n", err)
 		os.Exit(1)
 	}
-	if cfg.DatabaseURL == "" {
+	if cfg.DatabaseURL == "" && cfg.DatabaseURLUnpooled == "" {
 		fmt.Fprintln(os.Stderr, "DATABASE_URL is required")
 		os.Exit(1)
 	}
 
 	ctx := context.Background()
-	if err := db.RunMigrations(cfg.DatabaseURL); err != nil {
+	if err := db.RunMigrations(cfg.MigrationDatabaseURL()); err != nil {
 		fmt.Fprintf(os.Stderr, "migrations error: %v\n", err)
 		os.Exit(1)
 	}
 
-	pool, err := db.NewPool(ctx, cfg.DatabaseURL)
+	poolURL := cfg.DatabaseURL
+	if poolURL == "" {
+		poolURL = cfg.DatabaseURLUnpooled
+	}
+	pool, err := db.NewPool(ctx, poolURL)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "db pool error: %v\n", err)
 		os.Exit(1)
