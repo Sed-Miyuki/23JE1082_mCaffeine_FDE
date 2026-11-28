@@ -42,7 +42,7 @@ func Load() (Config, error) {
 		Port:                getEnvOrDefault("PORT", "8080"),
 		AppEnv:              appEnv,
 		AutoMigrate:         getEnvBool("AUTO_MIGRATE", true),
-		AllowDemoReset:      getEnvBool("ALLOW_DEMO_RESET", appEnv != "production"),
+		AllowDemoReset:      getEnvBool("ALLOW_DEMO_RESET", true),
 		DatabaseURL:         strings.TrimSpace(os.Getenv("DATABASE_URL")),
 		DatabaseURLUnpooled: strings.TrimSpace(os.Getenv("DATABASE_URL_UNPOOLED")),
 		AuthSecret:          strings.TrimSpace(os.Getenv("AUTH_SECRET")),
