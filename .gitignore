@@ -14,3 +14,8 @@ coverage.out
 .DS_Store
 .idea/
 .vscode/
+
+# Problem statement & sample PDFs
+PEP Brands FDE Technical Assignment.pdf
+sample_*.pdf
+*.pdf
